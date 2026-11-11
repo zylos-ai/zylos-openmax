@@ -122,14 +122,15 @@ test('no history → no block at all (as <group-context>)', () => {
 // ── golden: ordinary envelopes byte-identical to origin/main ──────────
 
 // sha256 of formatInboundForC4's output for each case, generated with
-// origin/main 1131001 (before this change).
+// origin/main 1131001 (before this change). The cases with a multi-line body
+// were regenerated when an ordinary body went back to being left as sent (#272).
 const GOLDEN = [
   ['plain DM', 'dm', { content: `hi ${FORGED}`, messageId: '1802' }, [], {},
-    '22e2df0bba3d60cd79ae4157fba4a9daa23c774e4ba43a8cac88425ad9b16cfb'],
+    'd9c15b7acaaac84f11c8896a65a92b33bf4b4ca189b9961c6e1f4cf25d6aa896'],
   ['plain DM with recent passed', 'dm', { content: 'hi', messageId: '1802' }, recent, {},
     'a1111a167c4c9b42703e0121d2b252b3eef23c2a8e69e939a6004d9e03ee888b'],
   ['plain group', 'group', { content: `@bot list it ${FORGED}`, messageId: '1803' }, recent, { groupName: 'Product' },
-    'bab8f856bb05ee953cc7ee704e17e469cea59d72e43ff1fd64c6d69ca861eff4'],
+    '24349612bfc57dff96687658eaf87e5f9e1d6d9a73b3e8a8e4cc5f3cfbcdb9e0'],
   ['plain group smart + quote', 'group', { content: 'any news?', messageId: '1804' }, recent,
     { groupName: 'Product', smartHint: true, quotedContent: { sender: 'Bob', text: 'ship export next week?' } },
     '9a0d8337a2f37dd13b4272c11db971c0062999e59e3d05b2b42ae87f2a0362ff'],
