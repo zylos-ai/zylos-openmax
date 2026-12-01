@@ -33,6 +33,8 @@ const frameFor = (action, extra = {}) => ({
   } },
 });
 const local = '/v1/workspace-enrollment';
+const latestRelease = 'https://api.github.com/repos/zylos-ai/zylos-computer-remote/releases/latest';
+const release = (tag_name, fields = {}) => Response.json({ tag_name, draft: false, prerelease: false, ...fields });
 const core = `/api/v1/connect/computer-use/connections/${bindingId}`;
 const ids = { connection_id: bindingId, request_id: requestId };
 const componentMissing = () => Object.assign(new Error('not installed'), {
@@ -46,7 +48,6 @@ function fixture(overrides = {}) {
     apiPath: (route) => `/api/v1${route}`,
     now: () => epoch,
     wait: async () => {},
-    readEnrollmentVersion: () => undefined,
     resolvePublicBase: async () => 'https://agent.example.test',
     getForOrg: async (...args) => {
       calls.get.push(args);
@@ -152,11 +153,19 @@ test('legacy Remote and offline responses leave the receipt for periodic retry',
 
 test('installs a missing Remote once for concurrent valid requests', async () => {
   const installed = [];
+  let lookups = 0;
   let unblock;
   const installBarrier = new Promise((resolve) => { unblock = resolve; });
   const otherBinding = '66666666-6666-6666-6666-666666666666';
   const { connector } = fixture({
-    env: { COMPUTER_REMOTE_ENROLLMENT_VERSION: 'v0.1.7' },
+    fetchImpl: async (url, options) => {
+      if (url === latestRelease) {
+        lookups++;
+        assert.equal(options.redirect, 'error');
+        return release('v0.1.7');
+      }
+      return Response.json({ error: 'upgrade_required' }, { status: 426 });
+    },
     getForOrg: async (_org, route) => ({
       ...ids, connection_id: route.split('/').at(-2), agent_member_id: memberId,
       public_key: publicKey, device_name: 'Test Mac',
@@ -172,15 +181,26 @@ test('installs a missing Remote once for concurrent valid requests', async () =>
   const first = connector.handleCommand(org, frameFor('prepare'));
   const second = connector.handleCommand(org, frameFor('prepare', { binding_id: otherBinding }));
   await new Promise(setImmediate);
+  assert.equal(lookups, 1);
   assert.deepEqual(installed, [['zylos', ['add', 'zylos-ai/zylos-computer-remote@v0.1.7', '--yes']]]);
   unblock();
   await Promise.all([first, second]);
 });
 
-test('requires an exact enrollment-capable release pin before installing', async () => {
-  for (const version of [undefined, 'v0.1.6', 'main', 'v0.1.7-dev', 'v0.1.7 --yes']) {
+test('refuses incompatible, unofficial or unavailable release metadata before installing', async () => {
+  for (const [response, expected] of [
+    [release('v0.1.6'), 'remote_enrollment_unsupported'],
+    [release('main'), 'remote_release_unavailable'],
+    [release('v0.1.7-dev'), 'remote_release_unavailable'],
+    [release('v0.1.7', { prerelease: true }), 'remote_release_unavailable'],
+    [release('v0.1.7', { draft: true }), 'remote_release_unavailable'],
+    [new Response('rate limited', { status: 429 }), 'remote_release_unavailable'],
+  ]) {
     const { connector, calls } = fixture({
-      env: { COMPUTER_REMOTE_ENROLLMENT_VERSION: version },
+      fetchImpl: async (url) => {
+        assert.equal(url, latestRelease);
+        return response;
+      },
       execFile: async (file, args) => {
         assert.equal(file, 'zylos');
         assert.equal(args[0], 'info');
@@ -188,27 +208,33 @@ test('requires an exact enrollment-capable release pin before installing', async
       },
     });
     await connector.handleCommand(org, frameFor('prepare'));
-    assert.deepEqual(calls.post[0][2], { request_id: requestId, ok: false, error: 'remote_install_version_required' });
+    assert.deepEqual(calls.post[0][2], { request_id: requestId, ok: false, error: expected });
     assert.deepEqual(calls.remote, []);
-    assert.ok(calls.log.some(line => line.includes('reason=remote_install_version_required')));
+    assert.ok(calls.log.some(line => line.includes(`reason=${expected}`)));
   }
 });
 
-test('uses the local Zylos enrollment pin when the process has no explicit pin', async () => {
+test('rechecks authorization after resolving the latest release and before installing', async () => {
   const commands = [];
+  let lookedUp = false;
   const { connector } = fixture({
-    env: {},
-    readEnrollmentVersion: () => 'v0.1.8',
+    getForOrg: async () => {
+      if (lookedUp) throw Object.assign(new Error('revoked'), { status: 410 });
+      return { ...ids, agent_member_id: memberId, public_key: publicKey, device_name: 'Test Mac' };
+    },
+    fetchImpl: async (url) => {
+      assert.equal(url, latestRelease);
+      lookedUp = true;
+      return release('v0.1.8');
+    },
     execFile: async (file, args) => {
       commands.push([file, args]);
       if (args[0] === 'info') throw componentMissing();
     },
   });
   await connector.handleCommand(org, frameFor('prepare'));
-  assert.deepEqual(commands, [
-    ['zylos', ['info', 'computer-remote', '--json']],
-    ['zylos', ['add', 'zylos-ai/zylos-computer-remote@v0.1.8', '--yes']],
-  ]);
+  assert.equal(lookedUp, true);
+  assert.deepEqual(commands, [['zylos', ['info', 'computer-remote', '--json']]]);
 });
 
 test('uses the configured HTTPS hostname only when the platform domain and explicit URL are absent', async () => {

@@ -15,6 +15,7 @@ import { readPm2Statuses } from './channel-connector.js';
 const CHANNEL = 'computer-remote';
 const SERVICE = 'zylos-computer-remote';
 const RELEASE_REPO = 'zylos-ai/zylos-computer-remote';
+const LATEST_RELEASE_URL = `https://api.github.com/repos/${RELEASE_REPO}/releases/latest`;
 const AGENT_PATH = '/v1/workspace-enrollment';
 const CORE_PATH = '/connect/computer-use/connections';
 const TIMEOUT = 15_000;
@@ -203,7 +204,6 @@ export function createComputerRemoteConnector({
   postForOrg,
   apiPath,
   env = process.env,
-  readEnrollmentVersion = () => readZylosEnvValue('COMPUTER_REMOTE_ENROLLMENT_VERSION'),
   resolvePublicBase = createPublicBaseResolver({ getForOrg, apiPath, env }),
   remote = createComputerRemoteLocalClient(),
   remoteStateAbsent = () => noLocalRemoteState(env),
@@ -258,17 +258,34 @@ export function createComputerRemoteConnector({
     return restartInFlight;
   }
 
-  async function ensureService() {
+  async function latestEnrollmentRelease() {
+    let release;
+    try {
+      const response = await fetchImpl(LATEST_RELEASE_URL, {
+        headers: { Accept: 'application/vnd.github+json' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(TIMEOUT),
+      });
+      if (response.ok) release = await response.json();
+    } catch {
+      throw localError('remote_release_unavailable');
+    }
+    const version = release?.tag_name;
+    if (release?.draft !== false || release?.prerelease !== false ||
+        typeof version !== 'string' || !/^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(version)) {
+      throw localError('remote_release_unavailable');
+    }
+    // Releases through 0.1.6 cannot enroll a Workspace device.
+    if (/^v0\.(?:0\.\d+|1\.[0-6])$/.test(version)) throw localError('remote_enrollment_unsupported');
+    return version;
+  }
+
+  async function ensureService(confirmInstall) {
     if (!ensureInFlight) ensureInFlight = (async () => {
       const info = await componentInfo();
       if (!info) {
-        const version = env.COMPUTER_REMOTE_ENROLLMENT_VERSION ?? readEnrollmentVersion();
-        // Releases through 0.1.6 predate Workspace enrollment. The operator
-        // supplies an exact, reviewed version once a supported release exists.
-        if (typeof version !== 'string' || !/^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(version)
-            || /^v0\.(?:0\.\d+|1\.[0-6])$/.test(version)) {
-          throw localError('remote_install_version_required');
-        }
+        const version = await latestEnrollmentRelease();
+        if (!await confirmInstall()) throw localError('invalid_prepare_input');
         await execFile('zylos', ['add', `${RELEASE_REPO}@${version}`, '--yes'], { timeout: 180_000 });
       } else if (info.service.status === 'stopped') {
         return restartStopped();
@@ -349,9 +366,16 @@ export function createComputerRemoteConnector({
     const current = await input(meta, 'prepare');
     if (current.public_key !== initial.public_key || current.device_name !== initial.device_name) return;
 
-    try { await ensureService(); }
+    try {
+      await ensureService(async () => {
+        const confirmed = await input(meta, 'prepare');
+        return confirmed.public_key === initial.public_key && confirmed.device_name === initial.device_name;
+      });
+    }
     catch (error) {
-      const refusal = error?.code === 'remote_install_version_required' ? error.code : prepareRefusal(error);
+      if (error?.terminalCoreResponse) throw error;
+      const refusal = ['remote_release_unavailable', 'remote_enrollment_unsupported', 'invalid_prepare_input'].includes(error?.code)
+        ? error.code : prepareRefusal(error);
       await failPrepare(meta, refusal || 'remote_unavailable');
       return;
     }
