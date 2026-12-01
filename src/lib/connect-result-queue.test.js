@@ -69,6 +69,37 @@ test('a failed immediate report remains queued for the next retry', async () => 
   assert.deepEqual(q.read(), stored);
 });
 
+test('online wakes share a fresh delivery when the periodic attempt already read offline', async () => {
+  let finishOfflineAttempt;
+  const finish = new Promise(resolve => { finishOfflineAttempt = resolve; });
+  let online = false;
+  const sampled = [];
+  const posted = [];
+  const q = makeQueue({ async sendResult(item) {
+    const wasOnline = online;
+    sampled.push(wasOnline);
+    if (!wasOnline) {
+      await finish;
+      throw new Error('Device not online yet');
+    }
+    posted.push(item.requestId);
+  } });
+  const computer = result({ kind: 'computer-connected', memberId: 'agent-1' });
+  q.queue(computer);
+  const periodic = q.resend();
+  assert.deepEqual(sampled, [false]);
+
+  online = true;
+  const firstWake = q.resendComputerConnection(computer);
+  const secondWake = q.resendComputerConnection(computer);
+  finishOfflineAttempt();
+  assert.deepEqual(await Promise.all([firstWake, secondWake]), [true, true]);
+  await periodic;
+  assert.deepEqual(sampled, [false, true]);
+  assert.deepEqual(posted, ['req-1']);
+  assert.deepEqual(q.read(), []);
+});
+
 test('a completed event delivery is skipped by a periodic retry with an older snapshot', async () => {
   let finishOther;
   const wait = new Promise(resolve => { finishOther = resolve; });

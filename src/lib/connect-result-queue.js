@@ -129,13 +129,15 @@ export function createConnectResultQueue({
 
   const expired = item => now() - (item.queuedAt || 0) > maxAgeMs;
 
-  // An observed device handshake wakes just its persisted receipt. The same
-  // send is shared if the periodic retry already started handling this item.
+  // If the periodic attempt sampled the device before authentication, give
+  // the handshake one fresh attempt after that shared attempt fails.
   const resendComputerConnection = async (source) => {
     const item = read().find(entry => entry.kind === 'computer-connected'
       && entryKey(entry) === entryKey(source) && entry.orgId === source.orgId && entry.memberId === source.memberId);
-    if (item && !expired(item)) return deliver(item);
-    return false;
+    if (!item || expired(item)) return false;
+    const pending = delivering.get(entryIdentity(item));
+    if (pending && await pending) return true;
+    return expired(item) ? false : deliver(item);
   };
 
   /**
