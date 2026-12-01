@@ -188,6 +188,54 @@ test('installs a missing Remote once for concurrent valid requests', async () =>
   await Promise.all([first, second]);
 });
 
+test('a pairing arriving after Remote is registered waits for the active installation', async () => {
+  const secondBinding = '66666666-6666-6666-6666-666666666666';
+  let installations = 0;
+  let ready = false;
+  let finishInstallation;
+  const installation = new Promise(resolve => { finishInstallation = resolve; });
+  const { connector, calls } = fixture({
+    fetchImpl: async url => url === latestRelease
+      ? release('v0.1.7')
+      : Response.json({ error: 'upgrade_required' }, { status: 426 }),
+    getForOrg: async (_org, route) => ({
+      ...ids, connection_id: route.split('/').at(-2), agent_member_id: memberId,
+      public_key: publicKey, device_name: 'Test Mac',
+    }),
+    execFile: async (_file, args) => {
+      if (args[0] === 'info') {
+        if (installations === 0) throw componentMissing();
+        return { stdout: JSON.stringify({
+          name: 'computer-remote', service: { name: 'zylos-computer-remote', status: 'online' },
+        }) };
+      }
+      assert.equal(args[0], 'add');
+      installations++;
+      await installation;
+    },
+    remote: async (_method, route) => {
+      if (route === '/v1/health') {
+        if (!ready) throw Object.assign(new Error('token absent'), { code: 'remote_credentials_missing' });
+        return { ok: true };
+      }
+      return { ticket, expires_at: expiresAt };
+    },
+  });
+
+  const first = connector.handleCommand(org, frameFor('prepare'));
+  await new Promise(setImmediate);
+  assert.equal(installations, 1);
+  const second = connector.handleCommand(org, frameFor('prepare', { binding_id: secondBinding }));
+  await new Promise(setImmediate);
+  ready = true;
+  finishInstallation();
+  await Promise.all([first, second]);
+
+  assert.equal(installations, 1);
+  const results = calls.post.map(([, route, result]) => [route.split('/').at(-2), result.ok]).sort();
+  assert.deepEqual(results, [[bindingId, true], [secondBinding, true]]);
+});
+
 test('refuses incompatible, unofficial or unavailable release metadata before installing', async () => {
   for (const [response, expected] of [
     [release('v0.1.6'), 'remote_enrollment_unsupported'],

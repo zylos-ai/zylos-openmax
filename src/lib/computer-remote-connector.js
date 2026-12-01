@@ -289,7 +289,10 @@ export function createComputerRemoteConnector({
   }
 
   async function ensureService(confirmInstall) {
+    // Registration can become visible before the authorized installer starts Remote.
+    if (installInFlight) return installInFlight;
     const info = await componentInfo();
+    if (installInFlight) return installInFlight;
     if (info) {
       if (info.service.status === 'stopped') return restartStopped();
       return waitUntilHealthy();
