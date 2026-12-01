@@ -41,6 +41,34 @@ const result = (over = {}) => ({
   requestId: 'req-1', status: 'connected', detail: '', ...over,
 });
 
+test('an online wake sends the exact Computer Use receipt once with a concurrent retry', async () => {
+  let finish;
+  const wait = new Promise(resolve => { finish = resolve; });
+  const sent = [];
+  const q = makeQueue({ async sendResult(item) { sent.push(item.bindingId); await wait; } });
+  const computer = result({ kind: 'computer-connected', memberId: 'agent-1' });
+  q.queue(computer);
+  q.queue(result({ bindingId: 'other' }));
+  assert.equal(await q.resendComputerConnection({ ...computer, memberId: 'another-agent' }), false);
+  const immediate = q.resendComputerConnection(computer);
+  const periodic = q.resend();
+  assert.deepEqual(sent, ['bind-1']);
+  finish();
+  assert.equal(await immediate, true);
+  await periodic;
+  assert.deepEqual(sent, ['bind-1', 'other']);
+  assert.deepEqual(q.read(), []);
+});
+
+test('a failed immediate report remains queued for the next retry', async () => {
+  const q = makeQueue({ failSend: true });
+  const computer = result({ kind: 'computer-connected', memberId: 'agent-1' });
+  q.queue(computer);
+  const stored = q.read();
+  assert.equal(await q.resendComputerConnection(computer), false);
+  assert.deepEqual(q.read(), stored);
+});
+
 // --- persisting --------------------------------------------------------------
 
 test('missing queue file reads as empty and does not throw', () => {
