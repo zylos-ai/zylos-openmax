@@ -132,6 +132,7 @@ test('a matching Remote online response wakes the persisted receipt before the p
 
 test('legacy Remote and offline responses leave the receipt for periodic retry', async () => {
   for (const response of [{ state: 'paired', online: false, device_id: deviceId }, legacy404()]) {
+    const reported = [];
     const { connector, calls } = fixture({
       remote: async (_method, route) => {
         if (route === '/v1/health') return { ok: true };
@@ -139,12 +140,13 @@ test('legacy Remote and offline responses leave the receipt for periodic retry',
         if (response instanceof Error) throw response;
         return response;
       },
-      reportConnectedNow: () => assert.fail('an unverified handshake must not wake reporting'),
+      reportConnectedNow: item => reported.push(item),
     });
     await connector.handleCommand(org, frameFor('prepare'));
     await new Promise(setImmediate);
     assert.equal(calls.queue.length, 1);
     assert.equal(calls.post.length, 1);
+    assert.deepEqual(reported, []);
   }
 });
 

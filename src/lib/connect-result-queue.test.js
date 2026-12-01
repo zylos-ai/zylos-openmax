@@ -69,6 +69,25 @@ test('a failed immediate report remains queued for the next retry', async () => 
   assert.deepEqual(q.read(), stored);
 });
 
+test('a completed event delivery is skipped by a periodic retry with an older snapshot', async () => {
+  let finishOther;
+  const wait = new Promise(resolve => { finishOther = resolve; });
+  const sent = [];
+  const q = makeQueue({ async sendResult(item) {
+    sent.push(item.bindingId);
+    if (item.bindingId === 'other') await wait;
+  } });
+  const computer = result({ kind: 'computer-connected', memberId: 'agent-1' });
+  q.queue(result({ bindingId: 'other' }));
+  q.queue(computer);
+  const periodic = q.resend();
+  assert.equal(await q.resendComputerConnection(computer), true);
+  finishOther();
+  await periodic;
+  assert.deepEqual(sent, ['other', 'bind-1']);
+  assert.deepEqual(q.read(), []);
+});
+
 // --- persisting --------------------------------------------------------------
 
 test('missing queue file reads as empty and does not throw', () => {
