@@ -46,6 +46,7 @@ function fixture(overrides = {}) {
   const calls = { get: [], post: [], remote: [], exec: [], queue: [], fetch: [], log: [] };
   const connector = createComputerRemoteConnector({
     apiPath: (route) => `/api/v1${route}`,
+    env: {},
     now: () => epoch,
     wait: async () => {},
     resolvePublicBase: async () => 'https://agent.example.test',
@@ -190,6 +191,7 @@ test('installs a missing Remote once for concurrent valid requests', async () =>
 test('refuses incompatible, unofficial or unavailable release metadata before installing', async () => {
   for (const [response, expected] of [
     [release('v0.1.6'), 'remote_enrollment_unsupported'],
+    [release('v1.0.0'), 'remote_enrollment_unsupported'],
     [release('main'), 'remote_release_unavailable'],
     [release('v0.1.7-dev'), 'remote_release_unavailable'],
     [release('v0.1.7', { prerelease: true }), 'remote_release_unavailable'],
@@ -217,7 +219,7 @@ test('refuses incompatible, unofficial or unavailable release metadata before in
 test('rechecks authorization after resolving the latest release and before installing', async () => {
   const commands = [];
   let lookedUp = false;
-  const { connector } = fixture({
+  const { connector, calls } = fixture({
     getForOrg: async () => {
       if (lookedUp) throw Object.assign(new Error('revoked'), { status: 410 });
       return { ...ids, agent_member_id: memberId, public_key: publicKey, device_name: 'Test Mac' };
@@ -235,7 +237,88 @@ test('rechecks authorization after resolving the latest release and before insta
   await connector.handleCommand(org, frameFor('prepare'));
   assert.equal(lookedUp, true);
   assert.deepEqual(commands, [['zylos', ['info', 'computer-remote', '--json']]]);
+  assert.deepEqual(calls.post, []);
 });
+
+test('resolves Remote through the configured trusted mirror and ignores the OpenMax-specific release override', async () => {
+  const configURL = 'https://mirror.example/upstreams.json';
+  const releaseURL = 'https://mirror.example/github/repos/zylos-ai/zylos-computer-remote/releases/latest';
+  const fetched = [];
+  const commands = [];
+  const { connector, calls } = fixture({
+    env: {
+      OPENMAX_RELEASES_URL: 'https://wrong.example/openmax/latest',
+      ZYLOS_UPSTREAM_CONFIG: configURL,
+      ZYLOS_UPSTREAM_TRUST_HOSTS: 'mirror.example',
+      GITHUB_TOKEN: 'test-token',
+    },
+    fetchImpl: async (url, options) => {
+      fetched.push(url);
+      assert.equal(options.redirect, 'error');
+      if (url === configURL) {
+        assert.equal(options.headers, undefined);
+        return Response.json({ providers: { github: { apiBase: 'https://mirror.example/github/' } } });
+      }
+      if (url === releaseURL) {
+        assert.equal(options.headers.Authorization, 'Bearer test-token');
+        return release('v0.1.7');
+      }
+      return Response.json({ error: 'upgrade_required' }, { status: 426 });
+    },
+    execFile: async (_file, args) => {
+      if (args[0] === 'info') throw componentMissing();
+      commands.push(args);
+    },
+  });
+  await connector.handleCommand(org, frameFor('prepare'));
+  assert.deepEqual(fetched, [configURL, releaseURL, 'https://agent.example.test/computer-remote/device/v1/ws']);
+  assert.deepEqual(commands, [['add', 'zylos-ai/zylos-computer-remote@v0.1.7', '--yes']]);
+  assert.equal(calls.post[0][2].ok, true);
+});
+
+for (const firstFailure of ['revoked', 'changed', 'temporary']) {
+  test(`a ${firstFailure} first request cannot prevent a concurrent authorized install`, async () => {
+    const secondBinding = '66666666-6666-6666-6666-666666666666';
+    const commands = [];
+    const reads = new Map();
+    let lookups = 0;
+    const { connector, calls } = fixture({
+      fetchImpl: async (url) => {
+        if (url === latestRelease) {
+          lookups++;
+          return release('v0.1.7');
+        }
+        return Response.json({ error: 'upgrade_required' }, { status: 426 });
+      },
+      getForOrg: async (_org, route) => {
+        const connectionID = route.split('/').at(-2);
+        const count = (reads.get(connectionID) || 0) + 1;
+        reads.set(connectionID, count);
+        const failing = connectionID === bindingId && count === 3;
+        if (failing && firstFailure === 'revoked') throw Object.assign(new Error('revoked'), { status: 410 });
+        if (failing && firstFailure === 'temporary') throw Object.assign(new Error('unavailable'), { status: 503 });
+        return {
+          ...ids, connection_id: connectionID, agent_member_id: memberId,
+          public_key: publicKey, device_name: failing ? 'Changed' : 'Test Mac',
+        };
+      },
+      execFile: async (_file, args) => {
+        if (args[0] === 'info') throw componentMissing();
+        commands.push(args);
+      },
+    });
+    await Promise.all([
+      connector.handleCommand(org, frameFor('prepare')),
+      connector.handleCommand(org, frameFor('prepare', { binding_id: secondBinding })),
+    ]);
+    assert.equal(lookups, 1);
+    assert.deepEqual(commands, [['add', 'zylos-ai/zylos-computer-remote@v0.1.7', '--yes']]);
+    const results = calls.post.map(([, route, result]) => [route.split('/').at(-2), result.ok]);
+    assert.ok(results.some(([id, ok]) => id === secondBinding && ok));
+    assert.ok(results.every(([id, ok]) => id !== bindingId || !ok));
+    if (firstFailure === 'revoked') assert.ok(results.every(([id]) => id !== bindingId));
+  });
+}
 
 test('uses the configured HTTPS hostname only when the platform domain and explicit URL are absent', async () => {
   let bound = false;

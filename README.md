@@ -22,11 +22,13 @@ zylos install openmax
 On an authorized Workspace pairing request, a fresh Agent installs the
 latest stable release published by the official
 `zylos-ai/zylos-computer-remote` GitHub repository. The Agent resolves the
-release, then installs that exact tag. Releases through `v0.1.6` predate
-enrollment. Use a separately provisioned enrollment-capable Remote for
-tests while the latest stable release lacks enrollment. An already installed
-service keeps its version. The Agent also validates the HTTPS device route
-before returning a ticket.
+release through the configured Zylos GitHub upstream, then installs that
+exact tag. Automatic installation accepts stable `v0.x` releases after
+`v0.1.6`. A future major version needs an enrollment compatibility check
+before it can be installed automatically. Use a separately provisioned
+enrollment-capable Remote for tests while the latest stable release lacks
+enrollment. An already installed service keeps its version. The Agent also
+validates the HTTPS device route before returning a ticket.
 
 Revocation can restart a stopped installed Remote. If the enrollment route
 is absent and the authenticated device inventory is empty, a legacy Remote
