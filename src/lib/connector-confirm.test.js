@@ -870,7 +870,8 @@ test('expiry notice: rendered with the bridge\'s empty System sender id, it read
   assert.match(body, /<current-message>\nSystem said: \[Connector Confirmation Expired\] The write-confirmation card 42 /);
   assert.doesNotMatch(body, /System \(/);
   assert.doesNotMatch(body, /<message-context/);
-  assert.match(body, /\n {2}- 草帽 89 → 80/);
+  // Not a System Member envelope (no member id), so the body is left as sent.
+  assert.match(body, /\nActions on the card:\n- 草帽 89 → 80\n<\/current-message>/);
 });
 
 // --- [READ-ONLY] marker vs the gate (acceptance #903) -------------------------------
