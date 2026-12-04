@@ -38,6 +38,7 @@ import {
 import { DEFAULT_C4_DB, readC4ChatRows } from '../lib/im-owner-notice.js';
 import { findPendingQuestion } from '../lib/pending-question.js';
 import { capabilityHeaders, CAPABILITIES_HEADER_VALUE } from '../lib/request-spec/capabilities.js';
+import { annotateRateLimit } from '../lib/rate-limit-hint.js';
 
 const [command, ...rest] = process.argv.slice(2);
 const params = rest.length ? JSON.parse(rest.join(' ')) : {};
@@ -1818,6 +1819,10 @@ async function tracedInvoke() {
   }
   appendEffectLog(effectLogFields(trace, result, error));
   if (error) throw error;
+  // wsb#903: a provider rate limit (HTTP 429 / TikTok 36009002) gets a
+  // readable rate_limit block (message + retry_after + provider request_id);
+  // the passthrough itself is unchanged and nothing is retried.
+  result = annotateRateLimit(result, { slug: trace.entry?.slug || trace.app || params.app || params.slug });
   // Off / out of scope: the result is exactly what it was before OPENM-1239.
   if (trace.decision && trace.decision !== 'off' && trace.decision !== 'out_of_scope'
       && result && typeof result === 'object' && !Array.isArray(result)) {
