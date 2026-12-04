@@ -1819,7 +1819,7 @@ async function tracedInvoke() {
   }
   appendEffectLog(effectLogFields(trace, result, error));
   if (error) throw error;
-  // wsb#903: a provider rate limit (HTTP 429 / TikTok 36009002) gets a
+  // Provider rate limit (HTTP 429 / TikTok 36009002) gets a
   // readable rate_limit block (message + retry_after + provider request_id);
   // the passthrough itself is unchanged and nothing is retried.
   result = annotateRateLimit(result, { slug: trace.entry?.slug || trace.app || params.app || params.slug });

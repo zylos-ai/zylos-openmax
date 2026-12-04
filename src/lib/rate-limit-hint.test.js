@@ -1,5 +1,5 @@
 /**
- * wsb#903 — provider rate-limit hint (HTTP 429 / TikTok 36009002).
+ * Provider rate-limit hint (HTTP 429 / TikTok 36009002).
  * Unit tests for annotateRateLimit + one CLI test proving conn.invoke wires it
  * in and sends the request exactly once (no automatic retry).
  */
@@ -29,7 +29,7 @@ test('TikTok 429 / 36009002: readable message, retry_after, provider code and re
   const rl = out.rate_limit;
   assert.match(rl.message, /^TikTok 平台限频，请稍后再试/);
   assert.match(rl.message, /code 36009002, shared app-group rate limit/);
-  assert.match(rl.message, /NOT retried automatically/);
+  assert.match(rl.message, /NOT retried because of the rate limit/);
   assert.match(rl.message, /wait at least 30 seconds/);
   assert.match(rl.message, /request_id 20261204115353CA69EF70D827A1041370/);
   assert.equal(rl.retried, false);
@@ -47,8 +47,25 @@ test('TikTok 36009002 in an HTTP 200 envelope is still a rate limit', () => {
 
 test('TikTok slug, 429 without Retry-After → "try again later", no retry_after_seconds', () => {
   const out = annotateRateLimit({ status_code: 429, body: { code: 36009002, request_id: 'r2' } }, { slug: 'tiktok_shop' });
-  assert.match(out.rate_limit.message, /try again later \(minutes, not seconds\)/);
+  assert.match(out.rate_limit.message, /try again later, not right away/);
   assert.equal('retry_after_seconds' in out.rate_limit, false);
+});
+
+test('TikTok slug 429 without a body code still gets the TikTok wording; non-TikTok lookalike slugs do not', () => {
+  const out = annotateRateLimit({ status_code: 429, body: { message: 'Too many requests' } }, { slug: 'tiktok_shop_affiliate' });
+  assert.match(out.rate_limit.message, /^TikTok 平台限频，请稍后再试 \(TikTok rate limit: HTTP 429\)/);
+  assert.doesNotMatch(out.rate_limit.message, /shared app-group/);
+  assert.match(annotateRateLimit({ status_code: 429, body: {} }, { slug: 'tiktok_shop' }).rate_limit.message, /^TikTok/);
+  for (const slug of ['tiktok_shopx', 'tiktok_ads', 'my_tiktok_shop', undefined]) {
+    assert.match(annotateRateLimit({ status_code: 429, body: {} }, { slug }).rate_limit.message, /^The provider is rate-limiting/, String(slug));
+  }
+});
+
+test('Retry-After: 0 → no "wait at least 0 seconds" wording, value still reported', () => {
+  const out = annotateRateLimit({ status_code: 429, headers: { 'retry-after': '0' }, body: {} }, { slug: 'x' });
+  assert.equal(out.rate_limit.retry_after_seconds, 0);
+  assert.doesNotMatch(out.rate_limit.message, /wait at least 0/);
+  assert.match(out.rate_limit.message, /try again later, not right away/);
 });
 
 test('body as a JSON string is parsed for code / request_id', () => {
@@ -91,6 +108,8 @@ test('parseRetryAfter: seconds, HTTP-date, junk and out-of-range', () => {
   assert.equal(parseRetryAfter(new Date(NOW + 90_500).toUTCString(), NOW), 90);
   assert.equal(parseRetryAfter(new Date(NOW - 10_000).toUTCString(), NOW), 0);
   assert.equal(parseRetryAfter('soon', NOW), undefined);
+  assert.equal(parseRetryAfter('May 5', NOW), undefined, 'lenient Date.parse forms are refused');
+  assert.equal(parseRetryAfter('Friday, 04-Dec-26 04:01:00 GMT', NOW), undefined, 'obsolete RFC 850 form not accepted');
   assert.equal(parseRetryAfter('-5', NOW), undefined);
   assert.equal(parseRetryAfter('', NOW), undefined);
   assert.equal(parseRetryAfter(undefined, NOW), undefined);
