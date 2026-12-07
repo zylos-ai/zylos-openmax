@@ -2768,6 +2768,8 @@ if (orgs.length === 0) {
     for (const orgConfig of orgs) {
       startOrgWs(orgConfig, wsBaseUrl);
     }
+    // The first reconciliation runs immediately and needs the active orgs.
+    tasks.start('computer-remote-unpair-reconcile');
     notifyUpgradeComplete(activeOrgConfigs, postForOrg, apiPath).catch(e =>
       warn(`upgrade notification error: ${e.message}`));
     const upgradeSchedule = resolveAutoUpgradeSchedule(config?.autoUpgrade);
