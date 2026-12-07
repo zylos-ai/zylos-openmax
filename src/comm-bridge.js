@@ -2871,6 +2871,8 @@ tasks.register('ws-stall-watchdog', superviseWsStalls, WS_STALL_CHECK_INTERVAL_M
 // rather than waiting out the first interval.
 tasks.register('connect-result-resend', () => connectResultQueue.resend(),
   CONNECT_RESULT_RESEND_INTERVAL_MS, { runOnStart: true });
+tasks.register('computer-remote-unpair-reconcile', () => computerRemote.reconcileUnpairs([...activeOrgConfigs.values()]),
+  CONNECT_RESULT_RESEND_INTERVAL_MS, { runOnStart: true });
 // OpenMax Browser: revoke Workspace keys whose connection is no longer active.
 // Interval: config.browserRemote.reconcileIntervalMinutes (default 60).
 tasks.register('browser-key-reconcile', async () => {
