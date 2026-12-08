@@ -224,7 +224,18 @@ test('app sub-conversation: mentions only when its parent is a group (record typ
     assert.deepEqual(out.mentioned, []);
     assert.ok(!d.calls.includes('members:c'));
     assert.match(d.warnings.join('\n'), /sub-conversation/);
+    assert.deepEqual(out.unresolved, ['luna']);
+    assert.match(out.unavailable, /sub-conversation/);
   }
+});
+
+test('a long run of backticks is scanned in linear time', async () => {
+  const text = `a ${'`'.repeat(3000)} @luna b`;
+  const start = process.hrtime.bigint();
+  for (let i = 0; i < 5; i += 1) mentionCandidates(text);
+  const ms = Number(process.hrtime.bigint() - start) / 1e6;
+  assert.ok(ms < 200, `scan took ${ms} ms`);
+  assert.equal(mentionCandidates(`x \`@luna\` y @luna`).length, 1);
 });
 
 test('the candidate pre-check matches the resolver: "@🐱Cat hi" alone reads the roster', async () => {

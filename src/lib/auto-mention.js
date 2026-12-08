@@ -46,8 +46,10 @@ import { splitFencedCode } from './media-message.js';
 export const AUTO_MENTION_KINDS = new Set(['group', 'group-topic', 'sub']);
 
 // An inline code span on one line: a run of backticks up to the next run of
-// the same length (CommonMark). An unmatched run is ordinary text.
-const INLINE_CODE = /(`+)[^\n]*?(?<!`)\1(?!`)/g;
+// the same length (CommonMark). An unmatched run is ordinary text. A span
+// starts at a whole run (never inside one), which keeps the scan linear on
+// long runs of backticks.
+const INLINE_CODE = /(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g;
 
 // An "@" right after one of these is part of an email, path, version or word.
 const GLUED_BEFORE_AT = /[A-Za-z0-9_.+/\\-]/;
@@ -283,10 +285,7 @@ export async function planAutoMentions(ep, chunks, deps) {
     // a DM. When the parent cannot be told, fail closed the same way (no
     // roster lookup, plain text, nobody mentioned) — never guess "group".
     const parent = await subParent(target, ep, deps);
-    if (parent === null) {
-      warn('[send] @name not resolved: could not tell whether this sub-conversation is under a group or a DM; '
-        + 'sent as plain text, nobody was notified');
-    }
+    if (parent === null) return unavailable('could not tell whether this sub-conversation is under a group or a DM');
     if (parent !== 'group') return none;
   }
 
