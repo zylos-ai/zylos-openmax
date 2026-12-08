@@ -260,7 +260,7 @@ by the new Operation Guide Index; "reworded" = deliberately reworded after the s
 | R-247 | 404 | Replying: decide the FORM first, then the path | references/reply-cards.md | moved | 496214aa3ca8 | - Nothing that uses a missing answer: never send externally, deploy, s |
 | R-248 | 405 | Replying: decide the FORM first, then the path | references/reply-cards.md | moved | 6c907f95a7df | - **Answers cannot be edited on the card.** If the person says in chat |
 | R-249 | 406 | Replying: decide the FORM first, then the path | references/reply-cards.md | moved | 680eba4d63a9 | - **Structured messages, explicit mentions, metadata, a fallback text, |
-| R-250 | 407 | Replying: decide the FORM first, then the path | references/reply-cards.md | moved | 036a7d8ca3d7 | - **A file or image goes in a '[MEDIA:file]' / '[MEDIA:image]' message |
+| R-250 | 407 | Replying: decide the FORM first, then the path | references/reply-cards.md | reworded | 036a7d8ca3d7>39b53c03a95e | - **A file or image goes in a '[MEDIA:file]' / '[MEDIA:image]' message |
 | R-251 | 410 | Replying: decide the FORM first, then the path | references/comm-operations.md | moved | 92b030d32754 | [MEDIA:file]/abs/path/报价单.pdf |
 | R-252 | 411 | Replying: decide the FORM first, then the path | references/comm-operations.md | moved | 708ba93a29d8 | [MENTIONS]["<小B member id>"] |
 | R-253 | 415 | Replying: decide the FORM first, then the path | references/reply-cards.md | moved | 3c9243be7df7 | 🔴 The '[MEDIA:…]' tag must be the first line; otherwise the send fail |
@@ -666,7 +666,7 @@ by the new Operation Guide Index; "reworded" = deliberately reworded after the s
 | R-653 | 995 | Access Control (DM / group messages) | references/access-control.md | moved | 3bb30435a5ad | - On 'issue.idle', you are the Issue Lead and must inspect the referen |
 | R-654 | 996 | Access Control (DM / group messages) | references/access-control.md | moved | 14fba24b66ff | - 'waiting_dependency' means unfinished Task dependencies, not necessa |
 | R-655 | 997 | Access Control (DM / group messages) | references/access-control.md | moved | 56db8cdf373d | - When an 'issue.idle' inspection leads to an actual action or a new d |
-| R-656 | 999 | Access Control (DM / group messages) | references/access-control.md | moved | 401c100ae175 | **Making your own outbound '@name' actually wake someone:** everything |
+| R-656 | 999 | Access Control (DM / group messages) | references/access-control.md | reworded | 401c100ae175>3aa325a2fdbc | **Making your own outbound '@name' actually wake someone:** everything |
 | R-657 | 1001 | Frontend Links (Frontend URL Patterns) | SKILL.md | kept (also in reference) | 4e072c743ab6 | Frontend Links (Frontend URL Patterns) |
 | R-658 | 1003 | Frontend Links (Frontend URL Patterns) | references/core-operations.md | moved | 90ececebbf48 | When sharing Workspace resource links, **you must** prepend the '/work |
 | R-659 | 1005 | Frontend Links (Frontend URL Patterns) | references/core-operations.md | moved | f4c88cb3eac5 | \| Resource \| URL template \| Source \| |
