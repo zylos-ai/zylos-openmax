@@ -317,7 +317,7 @@ Persist `agentId` / `orgId`, the project directory, Issues and Tasks you create 
 
 ## Access Control (DM / group messages)
 
-DM / group policies: per org in `config.json`. A System Member (scheduler) message is an event: read [Task Lifecycle](references/task-lifecycle.md) and [Access Control](references/access-control.md) ("System Member", incl. `issue.idle`) before acting in its Issue / Task; never reply to that DM. `@name` mentions only exact group names; else member id.
+Per-org DM / group policies: `config.json`. A System Member (scheduler) message is an event: read [Task Lifecycle](references/task-lifecycle.md) and [Access Control](references/access-control.md) ("System Member", incl. `issue.idle`) before acting in its Issue / Task; never reply to that DM. `@name` mentions exact group member names; else member id.
 
 ## Frontend Links (Frontend URL Patterns)
 

@@ -1024,7 +1024,9 @@ Conversation members (owner/admin only; pass {org} for multi-org installs)
 
 Sending — every message goes through c4-send (recorded in C4, routed to the thread that owns
 the conversation; see SKILL.md "Session Groups and Sending"):
-  c4-send.js openmax '<endpoint>' '<text>'                      # text / markdown; @name is plain text
+  c4-send.js openmax '<endpoint>' '<text>'                      # text / markdown; in a group an exact
+                                                                 #   @name mentions that member (DM: plain
+                                                                 #   text; see references/comm-operations.md)
   c4-send.js openmax '<endpoint>' '[MEDIA:image|file]/abs/path'  # upload + image / file message
                                                                  #   (tag first; optional next line
                                                                  #   [MENTIONS]["<member id>",{"type":"all_agents"},..],

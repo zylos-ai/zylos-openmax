@@ -30,8 +30,9 @@
  * Bounded fail-open, never throws, never hangs: after maxAttempts with
  * exponential backoff we proceed — with the persisted last-known display_name
  * when one exists (still authoritative, just possibly stale), else with a loud
- * warning that matching is degraded to the configured self.name until the next
- * reconnect / periodic sync heals it. Rationale: a hard gate would keep the
+ * warning that the cached display_name stays empty until the next reconnect /
+ * periodic sync heals it (mention detection is by member_id only and does not
+ * use it). Rationale: a hard gate would keep the
  * org fully offline through any transient core outage at boot; and since the
  * ws-ticket comes from the same core, a connection that CAN be established
  * almost always implies the sync could succeed too — the fail-open window is
@@ -89,7 +90,7 @@ export function createSelfNameHydrator({
         if (res?.nameReady) {
           synced.add(slug);
           const displayName = orgConfig.self?.display_name || '';
-          log(`[${slug}] self display_name ready before connect${displayName ? ` ("${displayName}")` : ' (core reports no display_name — matching uses configured self.name)'}`);
+          log(`[${slug}] self display_name ready before connect${displayName ? ` ("${displayName}")` : ' (core reports no display_name)'}`);
           return { ready: true, source: 'core', displayName };
         }
         warn(`[${slug}] self-name hydrate attempt ${attempt}/${maxAttempts} not ready: ${res?.reason || 'unknown'}`);
@@ -109,7 +110,7 @@ export function createSelfNameHydrator({
       warn(`[${slug}] self-name hydrate exhausted ${maxAttempts} attempt(s) — proceeding with cached last-known display_name "${cached}"; next reconnect / periodic sync retries`);
       return { ready: true, source: 'cache', displayName: cached };
     }
-    warn(`[${slug}] SELF-NAME NOT HYDRATED after ${maxAttempts} attempt(s) and no cached display_name — plain-text @-mentions match only the configured self.name until the next reconnect / periodic owner-sync succeeds`);
+    warn(`[${slug}] SELF-NAME NOT HYDRATED after ${maxAttempts} attempt(s) and no cached display_name — self.display_name stays unset until the next reconnect / periodic owner-sync succeeds (inbound @-mention detection is by member_id only and does not use this name)`);
     return { ready: false, source: 'none', displayName: '' };
   };
 }
