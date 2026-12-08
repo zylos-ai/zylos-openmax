@@ -18,8 +18,11 @@
  * stays readable on its own), and a malformed one is an error, NEVER posted as
  * chat text.
  *
- * Mentions are only ever explicit (`mentions`): `@name` in a text body is plain
- * text, and nothing is resolved from it. A member is mentioned by member_id
+ * Mentions here are only ever explicit (`mentions`): `@name` in a text body is
+ * plain text, and nothing is resolved from it (a [STRUCTURED] body without
+ * `mentions` mentions nobody). Only a plain-text c4-send message to a group /
+ * sub-conversation gets mentions from its `@name`s (src/lib/auto-mention.js,
+ * which reuses this module's roster reading and name-boundary rule). A member is mentioned by member_id
  * (`comm.member_list` gives them); a broadcast by `{type:"all"}` (every human
  * member) or `{type:"all_agents"}` (every agent member). cws-comm stores only the
  * mentions the client sends; it never parses the body.
@@ -191,18 +194,47 @@ export async function assertMayBroadcast(params, mentions, verb, { get, apiPath 
 // The text checked is content.body.text plus fallback_text.
 const ALL_WORD_RE = /@(?:所有人|(?:everyone|all(?![\s_-]*agents?))(?![A-Za-z0-9_-]))/i;
 const ALL_AGENTS_WORD_RE = /@(?:所有\s*agents?|all[\s_-]*agents?)(?![A-Za-z0-9_-])/i;
+const ALL_WORD_AT_START_RE = new RegExp(`^${ALL_WORD_RE.source}`, 'i');
+const ALL_AGENTS_WORD_AT_START_RE = new RegExp(`^${ALL_AGENTS_WORD_RE.source}`, 'i');
 
 function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// The word boundary only applies to a name that ends like a Latin word.
+function nameEdge(n) {
+  return /[A-Za-z0-9_]$/.test(n) ? '(?![A-Za-z0-9_-])(?!\\.[A-Za-z0-9])' : '';
+}
+
 export function textHasAtName(text, name) {
   if (typeof text !== 'string' || typeof name !== 'string' || !name.trim()) return false;
   const n = name.trim();
-  // The word boundary only applies to a name that ends like a Latin word.
-  const edge = /[A-Za-z0-9_]$/.test(n) ? '(?![A-Za-z0-9_-])(?!\\.[A-Za-z0-9])' : '';
-  const re = new RegExp(`@${escapeRegExp(n)}${edge}`, 'i');
+  const re = new RegExp(`@${escapeRegExp(n)}${nameEdge(n)}`, 'i');
   return re.test(text);
+}
+
+/**
+ * Whether `rest` (the text right after an "@") starts with `name` under the
+ * same rule as textHasAtName: case-insensitive, and a name ending in a Latin
+ * letter/digit/"_" must end the word there. Used by the auto-mention
+ * resolution (src/lib/auto-mention.js), so "@name counts as visible" and
+ * "@name resolves to that member" can never disagree.
+ */
+export function startsWithAtName(rest, name) {
+  if (typeof rest !== 'string' || typeof name !== 'string' || !name.trim()) return false;
+  const n = name.trim();
+  return new RegExp(`^${escapeRegExp(n)}${nameEdge(n)}`, 'i').test(rest);
+}
+
+/**
+ * Whether `text` starts with a broadcast word ("@所有人", "@everyone", "@all",
+ * "@所有Agent", "@all agents", …) — the words checked for {type:"all"} /
+ * {type:"all_agents"} above. The auto-mention resolution never turns them into
+ * anything.
+ */
+export function startsWithBroadcastWord(text) {
+  if (typeof text !== 'string') return false;
+  return ALL_WORD_AT_START_RE.test(text) || ALL_AGENTS_WORD_AT_START_RE.test(text);
 }
 
 export function mentionVisibleText(body) {
@@ -213,20 +245,41 @@ export function mentionVisibleText(body) {
   return parts.join('\n');
 }
 
-function rosterOf(res) {
+/**
+ * The named members of a GET /conversations/{id}/members answer, as
+ * `[{member_id, display_name, kind?}]` (display_name trimmed; kind "human" /
+ * "agent" when the record says so). null when the answer has no member list.
+ */
+export function rosterMembers(res) {
   const list = Array.isArray(res) ? res
     : Array.isArray(res?.data) ? res.data
     : Array.isArray(res?.members) ? res.members
     : Array.isArray(res?.data?.members) ? res.data.members
     : null;
   if (!list) return null;
-  const names = new Map();
+  const out = [];
   for (const m of list) {
     if (m && typeof m.member_id === 'string' && typeof m.display_name === 'string' && m.display_name.trim()) {
-      names.set(m.member_id, m.display_name.trim());
+      const kind = memberKind(m);
+      out.push({ member_id: m.member_id, display_name: m.display_name.trim(), ...(kind ? { kind } : {}) });
     }
   }
-  return names;
+  return out;
+}
+
+function memberKind(m) {
+  for (const v of [m.kind, m.member_type, m.member_kind, m.type]) {
+    if (typeof v !== 'string') continue;
+    const k = v.trim().toLowerCase();
+    if (k === 'human' || k === 'agent') return k;
+  }
+  return null;
+}
+
+function rosterOf(res) {
+  const list = rosterMembers(res);
+  if (!list) return null;
+  return new Map(list.map((m) => [m.member_id, m.display_name]));
 }
 
 export function mentionsNotVisibleError(verb, missing) {

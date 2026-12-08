@@ -1,10 +1,12 @@
 /**
  * Startup readiness barrier for the agent's authoritative display_name.
  *
- * Group @-mention detection for cws-comm-native messages is plain-text only
- * (`@<display_name>`, no structured mentions[]), so the name we match against
- * MUST be the authoritative per-org display_name from cws-core — a stale or
- * empty hand-configured `self.name` silently drops real @s. That name is
+ * Note: inbound @-mention detection no longer uses this name — it is by
+ * member_id in the message's mentions[] only (src/lib/self-mention.js). The
+ * barrier was introduced when detection was plain-text `@<display_name>`
+ * matching, where a stale or empty hand-configured `self.name` silently
+ * dropped real @s; it still keeps the authoritative per-org display_name
+ * current from cws-core before messages flow. That name is
  * populated by syncOwnerFromCore's self-member read, which historically only
  * ran on the 5-minute periodic sync (no runOnStart): on a fresh start/upgrade
  * the WS connected, replayed queued messages, and dropped @s for up to one

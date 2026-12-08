@@ -55,10 +55,15 @@
  *     AGENT_STRUCTURED|AGENT_CARD|AGENT_STREAM
  *   MessageContentItem: { content_type, body: object, attachments: [] }
  *
- * mentions (MentionInput[]) are sent only when given explicitly, in a
- * [STRUCTURED] body or a [MEDIA:…] message's [MENTIONS] line: `@name` in text
- * (or in a caption) is plain text. cws-comm only stores
- * mentions the client supplies and never parses them out of the text.
+ * mentions (MentionInput[]): cws-comm only stores the mentions the client
+ * supplies and never parses them out of the text. A [STRUCTURED] body and a
+ * [MEDIA:…] message's [MENTIONS] line carry them explicitly (a caption's
+ * `@name` stays plain text). A PLAIN-TEXT message to a group or
+ * sub-conversation gets them from its `@name`s (src/lib/auto-mention.js):
+ * exact, case-insensitive roster display names only; a name shared by two
+ * members refuses the send (mention_ambiguous); an unmatched one is reported
+ * as `unresolved_mentions`; broadcast words, the sender itself, code spans and
+ * emails/paths are never mentioned. A DM is never looked up.
  *
  * Auth: Bearer api_key (canonical store: config.agent.api_key) plus
  *       X-Workspace-Id header (handled by client.js).
@@ -68,7 +73,7 @@ import fs from 'fs';
 import path from 'path';
 import { post, get, getForOrg, apiPath, reacquireToken } from '../src/lib/client.js';
 import { withAuthRetry } from '../src/lib/auth-retry.js';
-import { enabledOrgs } from '../src/lib/config.js';
+import { enabledOrgs, getOrgByOrgId, resolveDefaultOrgId } from '../src/lib/config.js';
 import {
   parseEndpoint,
   newClientMsgId,
@@ -81,7 +86,8 @@ import {
   assertMentionsInText, normalizeMentions,
 } from '../src/lib/send-body.js';
 import { parseMediaMessage, assertNoMisplacedMediaTag, assertNoMentionsWithoutMedia } from '../src/lib/media-message.js';
-import { lookupConvOrg, registerConvOrg, convRecordFields } from '../src/lib/conv-org.js';
+import { lookupConvOrg, lookupConvRecord, registerConvOrg, convRecordFields } from '../src/lib/conv-org.js';
+import { planAutoMentions } from '../src/lib/auto-mention.js';
 import { RUNTIME_DIR } from '../src/lib/session.js';
 import {
   planReplyMetadata, attachRunToCardRequest, classifySendError, sha256, semanticBodyHash,
@@ -107,7 +113,9 @@ function usage() {
   console.error('  <conversationId>[|type:dm|group|sub][|reply:<messageId>][|msg:<sourceMessageId>]');
   console.error('  (legacy [OPENMAX DM|GROUP]/<conversationId>... is still accepted)');
   console.error('');
-  console.error('Message: plain text, markdown (auto-detected),');
+  console.error('Message: plain text, markdown (auto-detected) — in a group or sub-conversation an `@<display name>`');
+  console.error('           that exactly matches one member mentions them (several members with that name: refused,');
+  console.error('           mention_ambiguous; no match: sent as text, listed in unresolved_mentions),');
   console.error('         [MEDIA:image|file]/abs/path (the tag must start the message; optional next line');
   console.error('           [MENTIONS]["<member id>",{"type":"all_agents"},..], then an optional caption),');
   console.error('         [CARD]{"title":..,"summary":..,"text":..,"options":[..],"kind":..,"askedOf":..} (question card),');
@@ -115,18 +123,42 @@ function usage() {
   console.error('         or [STRUCTURED]{"content":..,"mentions"?:[..],"metadata"?:{..},"fallback_text"?:..}');
 }
 
+function selfMemberId() {
+  try {
+    return getOrgByOrgId(process.env.COCO_ORG_ID || resolveDefaultOrgId())?.self?.member_id || '';
+  } catch {
+    return '';
+  }
+}
+
 async function sendText(ep, text) {
   const convId = ep.conversationId;
-  // Long text is split; `@name` is plain text (no mentions are derived from
-  // it — explicit mentions go in a [STRUCTURED] body).
+  // Long text is split. In a group / sub-conversation each chunk mentions the
+  // members whose exact display name it has as `@name` (a member named in
+  // several chunks: on the first only); see src/lib/auto-mention.js. Resolved
+  // before any POST: an ambiguous name throws here and nothing is sent.
   const chunks = splitMessage(text);
+  const auto = await planAutoMentions(ep, chunks, {
+    getMembers: (id) => get(apiPath(`/conversations/${id}/members`)),
+    lookupRecord: lookupConvRecord,
+    fetchConversation: (id) => get(apiPath(`/conversations/${id}`)),
+    onFetched: (conv) => {
+      const fields = convRecordFields(conv);
+      if (fields && process.env.COCO_ORG_ID) registerConvOrg(convId, process.env.COCO_ORG_ID, fields);
+    },
+    selfMemberId: selfMemberId(),
+  });
   // Agent activity: the run this reply answers, if any (null when the feature
   // is off or no run is registered for the conversation). The first chunk
   // carries the full agent_run, later chunks the reference form.
-  const bodies = chunks.map((chunk, i) => buildTextBody({ text: chunk, replyTo: ep.replyTo, first: i === 0 }));
+  const bodies = chunks.map((chunk, i) => buildTextBody({
+    text: chunk, replyTo: ep.replyTo, first: i === 0, mentions: auto.perChunk[i],
+  }));
   // Retry hash = the first chunk's whole semantic body (text, parent_id,
   // mentions, type), so a resend that changes any of them never reuses the
-  // first attempt's client_msg_id. See semanticBodyHash.
+  // first attempt's client_msg_id. See semanticBodyHash. The auto mentions are
+  // derived from the text and the roster, so the same resend gets the same
+  // mentions (and the same key) unless the roster changed in between.
   const plan = bodies.length
     ? planReplyMetadata({ convId, sourceMessageId: ep.sourceMessageId, kind: 'text', bodyHash: () => semanticBodyHash(bodies[0]), newKey: newClientMsgId })
     : null;
@@ -149,7 +181,14 @@ async function sendText(ep, text) {
     if (i === 0) plan?.settle('ok');
     results.push(res?.id || res?.message_id || null);
   }
-  return { ok: true, chunks: chunks.length, message_ids: results };
+  return {
+    ok: true,
+    chunks: chunks.length,
+    message_ids: results,
+    ...(auto.mentioned.length ? { mentions: auto.mentioned } : {}),
+    ...(auto.unresolved.length ? { unresolved_mentions: auto.unresolved } : {}),
+    ...(auto.unavailable ? { mentions_unavailable: auto.unavailable } : {}),
+  };
 }
 
 async function sendMediaMessage(ep, { kind, localPath, caption, mentions }) {
@@ -348,6 +387,7 @@ async function main() {
     const payload = { error: e.message };
     if (e.status) payload.status = e.status;
     if (e.code) payload.code = e.code;
+    if (e.candidates) payload.candidates = e.candidates;
     console.error(JSON.stringify(payload));
     process.exit(1);
   }

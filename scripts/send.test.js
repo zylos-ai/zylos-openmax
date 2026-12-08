@@ -50,13 +50,13 @@ function runSend(port, endpoint, message) {
   });
 }
 
-test('send.js sends `@name` in text as plain text: no mentions on any chunk (explicit mentions only, via [STRUCTURED])', async () => {
+test('send.js in a DM sends `@name` as plain text: no lookup, no mentions on any chunk (auto mentions are group / sub only — scripts/send-auto-mention.test.js)', async () => {
   const conv = 'conv-send-350';
   const message = `@luna.coco please read\n\n${'a'.repeat(2500)}\n\n${'b'.repeat(2500)} @所有人`;
 
   const { server, posts, port } = await startCaptureServer();
   try {
-    const { code, stderr } = await runSend(port, conv, message);
+    const { code, stderr } = await runSend(port, `${conv}|type:dm`, message);
     assert.equal(code, 0, stderr);
   } finally {
     server.close();
