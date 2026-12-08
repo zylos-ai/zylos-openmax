@@ -61,13 +61,13 @@ export class MediaMessageError extends Error {
   }
 }
 
-// The first line outside fenced code blocks whose first non-blank text
-// matches `re` → {index, match}, or null.
-function firstLineOutsideFences(text, re) {
+// Per line: whether it belongs to a fenced code block (``` or ~~~, possibly
+// indented; the fence lines themselves included; an unclosed fence runs to the
+// end). Lines must come without their "\n"; a trailing "\r" is ignored.
+function fencedLineFlags(lines) {
   let fence = null;
-  const lines = text.split(/\r?\n/); // CRLF input: a trailing \r would hide a fence
-  for (let i = 0; i < lines.length; i++) {
-    const f = FENCE_RE.exec(lines[i]);
+  return lines.map((raw) => {
+    const f = FENCE_RE.exec(raw.endsWith('\r') ? raw.slice(0, -1) : raw);
     // CommonMark: a backtick fence's info string may not contain a backtick,
     // so "```x```" (inline code at a line start) opens no fence; a tilde
     // fence's info string may.
@@ -76,13 +76,44 @@ function firstLineOutsideFences(text, re) {
       // as the opening one, with no info string (```` keeps ``` inside it).
       if (!fence) fence = f[1];
       else if (f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim()) fence = null;
-      continue;
+      return true;
     }
-    if (fence) continue;
+    return fence !== null;
+  });
+}
+
+// The first line outside fenced code blocks whose first non-blank text
+// matches `re` → {index, match}, or null.
+function firstLineOutsideFences(text, re) {
+  const lines = text.split(/\r?\n/); // CRLF input: a trailing \r would hide a fence
+  const fenced = fencedLineFlags(lines);
+  for (let i = 0; i < lines.length; i++) {
+    if (fenced[i]) continue;
     const m = re.exec(lines[i].trimStart());
     if (m) return { index: i, match: m };
   }
   return null;
+}
+
+/**
+ * `text` cut into runs of whole lines that are, or are not, fenced code (the
+ * same fence rule as the [MEDIA:…] / [MENTIONS] checks). The runs' texts
+ * joined give `text` back unchanged (each run keeps its "\n"s).
+ * @param {string} text
+ * @returns {{text:string, code:boolean}[]}
+ */
+export function splitFencedCode(text) {
+  if (typeof text !== 'string' || text === '') return [];
+  const lines = text.split('\n');
+  const fenced = fencedLineFlags(lines);
+  const out = [];
+  lines.forEach((line, i) => {
+    const piece = i < lines.length - 1 ? `${line}\n` : line;
+    const last = out[out.length - 1];
+    if (last && last.code === fenced[i]) last.text += piece;
+    else out.push({ text: piece, code: fenced[i] });
+  });
+  return out.filter((r) => r.text !== '');
 }
 
 /**

@@ -58,8 +58,8 @@
  * mentions (MentionInput[]): cws-comm only stores the mentions the client
  * supplies and never parses them out of the text. A [STRUCTURED] body and a
  * [MEDIA:…] message's [MENTIONS] line carry them explicitly (a caption's
- * `@name` stays plain text). A PLAIN-TEXT message to a group or
- * sub-conversation gets them from its `@name`s (src/lib/auto-mention.js):
+ * `@name` stays plain text). A PLAIN-TEXT message to a group, group topic or
+ * app sub-conversation under a group gets them from its `@name`s (src/lib/auto-mention.js):
  * exact, case-insensitive roster display names only; a name shared by two
  * members refuses the send (mention_ambiguous); an unmatched one is reported
  * as `unresolved_mentions`; broadcast words, the sender itself, code spans and
@@ -113,7 +113,7 @@ function usage() {
   console.error('  <conversationId>[|type:dm|group|sub][|reply:<messageId>][|msg:<sourceMessageId>]');
   console.error('  (legacy [OPENMAX DM|GROUP]/<conversationId>... is still accepted)');
   console.error('');
-  console.error('Message: plain text, markdown (auto-detected) — in a group or sub-conversation an `@<display name>`');
+  console.error('Message: plain text, markdown (auto-detected) — in a group (or its topic / sub-conversation) an `@<display name>`');
   console.error('           that exactly matches one member mentions them (several members with that name: refused,');
   console.error('           mention_ambiguous; no match: sent as text, listed in unresolved_mentions),');
   console.error('         [MEDIA:image|file]/abs/path (the tag must start the message; optional next line');
@@ -133,7 +133,7 @@ function selfMemberId() {
 
 async function sendText(ep, text) {
   const convId = ep.conversationId;
-  // Long text is split. In a group / sub-conversation each chunk mentions the
+  // Long text is split. In a group / its sub-conversations each chunk mentions the
   // members whose exact display name it has as `@name` (a member named in
   // several chunks: on the first only); see src/lib/auto-mention.js. Resolved
   // before any POST: an ambiguous name throws here and nothing is sent.

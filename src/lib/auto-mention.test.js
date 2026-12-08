@@ -73,7 +73,68 @@ test('code spans, emails and paths are not mentions', () => {
   assert.deepEqual(r.mentions, []);
   assert.deepEqual(r.unresolved, []);
   assert.deepEqual(ids(resolve('`code` then @luna')), ['m-luna']);
-  assert.deepEqual(ids(resolve('unterminated ``` fence @luna')), ['m-luna']);
+  assert.deepEqual(ids(resolve('mid-line ``` is no fence @luna')), ['m-luna']);
+});
+
+test('fences: ~~~ blocks, indented and longer fences, an unclosed fence (rest is code), ``double`` inline code', () => {
+  const none = (t) => {
+    assert.deepEqual(mentionCandidates(t), [], t);
+    assert.deepEqual(resolve(t).unresolved, [], t);
+  };
+  none('~~~\n@luna\n~~~');
+  none('~~~js\n@luna\n~~~');
+  none('  ```\n@luna\n  ```');
+  none('````\n```\n@luna\n````');
+  none('text\n```\n@luna never closed\n@gavin');
+  none('text\n~~~\n@luna never closed');
+  none('``a `@luna` b``');
+  none('```\r\n@luna\r\n```');
+  // A ~~~ fence is not closed by ``` (and the reverse): still code.
+  none('~~~\n```\n@luna\n');
+  // After a closed fence, text is scanned again.
+  assert.deepEqual(ids(resolve('~~~\n@gavin\n~~~\n@luna hi')), ['m-luna']);
+  assert.deepEqual(ids(resolve('```\n@gavin\n```\r\n@luna hi')), ['m-luna']);
+  // An unmatched backtick run is ordinary text.
+  assert.deepEqual(ids(resolve('a ` b @luna')), ['m-luna']);
+  // Documented limit: 4-space indented code is not recognised (it cannot be
+  // told from a list item's continuation without a Markdown parse).
+  assert.deepEqual(ids(resolve('para\n\n    @luna')), ['m-luna']);
+});
+
+test('longest name wins: "Gavin" and "Gavin Yang", "小明" and "小明明"', () => {
+  const people = [
+    { member_id: 'm-g', display_name: 'Gavin' },
+    { member_id: 'm-gy', display_name: 'Gavin Yang' },
+    { member_id: 'm-xm', display_name: '小明' },
+    { member_id: 'm-xmm', display_name: '小明明' },
+  ];
+  // Both roster orders: the result must not depend on it.
+  for (const r of [people, [...people].reverse()]) {
+    assert.deepEqual(ids(resolveTextMentions('@Gavin Yang hi', r)), ['m-gy']);
+    assert.deepEqual(ids(resolveTextMentions('@小明明 你好', r)), ['m-xmm']);
+    assert.deepEqual(ids(resolveTextMentions('@Gavin hi', r)), ['m-g']);
+    assert.deepEqual(ids(resolveTextMentions('@小明 你好', r)), ['m-xm']);
+  }
+});
+
+test('CJK name runs into the next text: "@张三丰来了" → 张三 unless 张三丰 is a member', () => {
+  assert.deepEqual(ids(resolveTextMentions('@张三丰来了', [{ member_id: 'm-zs', display_name: '张三' }])), ['m-zs']);
+  assert.deepEqual(ids(resolveTextMentions('@张三丰来了', [
+    { member_id: 'm-zs', display_name: '张三' }, { member_id: 'm-zsf', display_name: '张三丰' },
+  ])), ['m-zsf']);
+  // A quoted line is parsed too.
+  assert.deepEqual(ids(resolve('> @luna 说过\n好的')), ['m-luna']);
+});
+
+test('a name starting with an emoji or punctuation: same result alone or next to other names', () => {
+  const cat = [...roster, { member_id: 'm-cat', display_name: '🐱Cat' }, { member_id: 'm-bot', display_name: '[bot]' }];
+  for (const t of ['@🐱Cat hi', '@luna @🐱Cat hi']) {
+    assert.ok(ids(resolveTextMentions(t, cat)).includes('m-cat'), t);
+  }
+  assert.deepEqual(ids(resolveTextMentions('@[bot] run', cat)), ['m-bot']);
+  // Unknown: reported as unresolved either way.
+  assert.deepEqual(resolve('@🐶Dog hi').unresolved, ['🐶Dog']);
+  assert.deepEqual(resolve('@luna @🐶Dog，你好').unresolved, ['🐶Dog']);
 });
 
 test('several names, duplicates once, in text order', () => {
@@ -114,7 +175,7 @@ test('group endpoint: mentions resolved, roster read once', async () => {
   assert.deepEqual(d.calls, ['members:c1']);
 });
 
-test('sub-conversation and group topic are resolved; DM and DM topic are never looked up', async () => {
+test('sub-conversation under a group and group topic are resolved; DM and DM topic are never looked up', async () => {
   for (const endpointType of ['sub', 'group-topic']) {
     const out = await planAutoMentions({ conversationId: 'c', endpointType }, ['@luna'], deps());
     assert.equal(out.mentioned.length, 1, endpointType);
@@ -127,6 +188,55 @@ test('sub-conversation and group topic are resolved; DM and DM topic are never l
     assert.deepEqual(d.calls, [], endpointType);
   }
   assert.deepEqual([...AUTO_MENTION_KINDS].sort(), ['group', 'group-topic', 'sub']);
+});
+
+test('app sub-conversation: mentions only when its parent is a group (record type); a DM one is a DM', async () => {
+  const sub = { conversationId: 'c', endpointType: 'sub' };
+  // Parent type from the stored record: no request for it.
+  const storedGroup = deps({ stored: { type: 'GROUP', sub: true, parentId: 'p', ownerKind: 'app' } });
+  assert.equal((await planAutoMentions(sub, ['@luna'], storedGroup)).mentioned.length, 1);
+  assert.deepEqual(storedGroup.calls, ['members:c']);
+
+  const storedDm = deps({ stored: { type: 'DM', sub: true, parentId: 'p', ownerKind: 'app' } });
+  const dmOut = await planAutoMentions(sub, ['@luna hi'], storedDm);
+  assert.deepEqual(dmOut, { perChunk: [undefined], mentioned: [], unresolved: [] });
+  assert.deepEqual(storedDm.calls, [], 'a DM sub-conversation is never looked up');
+  assert.deepEqual(storedDm.warnings, []);
+
+  // Not stored: GET /conversations/{id} tells the parent type.
+  const fetchedDm = deps({ fetchConv: { data: { type: 'DM', parent_conversation_id: 'p', context_owner_kind: 'app' } } });
+  assert.deepEqual((await planAutoMentions(sub, ['@luna'], fetchedDm)).perChunk, [undefined]);
+  assert.deepEqual(fetchedDm.calls, ['conv:c']);
+
+  // Bare endpoint of a DM sub-conversation: the one record read gives both.
+  const bareDm = deps({ fetchConv: { data: { type: 'DM', parent_conversation_id: 'p', context_owner_kind: 'app' } } });
+  assert.deepEqual((await planAutoMentions({ conversationId: 'c' }, ['@luna'], bareDm)).perChunk, [undefined]);
+  assert.deepEqual(bareDm.calls, ['conv:c']);
+  const bareGroup = deps({ fetchConv: { data: { type: 'GROUP', parent_conversation_id: 'p', context_owner_kind: 'app' } } });
+  assert.equal((await planAutoMentions({ conversationId: 'c' }, ['@luna'], bareGroup)).mentioned.length, 1);
+  assert.deepEqual(bareGroup.calls, ['conv:c', 'members:c']);
+
+  // Parent type cannot be told: fail closed — plain text, no roster lookup, no mention, a warning.
+  for (const fetchConv of [new Error('timeout'), { data: { parent_conversation_id: 'p' } }]) {
+    const d = deps({ fetchConv });
+    const out = await planAutoMentions(sub, ['@luna hi'], d);
+    assert.deepEqual(out.perChunk, [undefined]);
+    assert.deepEqual(out.mentioned, []);
+    assert.ok(!d.calls.includes('members:c'));
+    assert.match(d.warnings.join('\n'), /sub-conversation/);
+  }
+});
+
+test('the candidate pre-check matches the resolver: "@🐱Cat hi" alone reads the roster', async () => {
+  const members = [...roster, { member_id: 'm-cat', display_name: '🐱Cat' }];
+  const d = deps({ members });
+  const out = await planAutoMentions({ conversationId: 'c', endpointType: 'group' }, ['@🐱Cat hi'], d);
+  assert.deepEqual(out.perChunk, [[{ type: 'member', member_id: 'm-cat' }]]);
+  assert.deepEqual(d.calls, ['members:c']);
+  // "@" followed by a space is no candidate: no lookup.
+  const none = deps();
+  await planAutoMentions({ conversationId: 'c', endpointType: 'group' }, ['a @ b'], none);
+  assert.deepEqual(none.calls, []);
 });
 
 test('no @ candidate → no lookup at all', async () => {
