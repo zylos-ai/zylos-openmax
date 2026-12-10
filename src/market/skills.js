@@ -10,7 +10,7 @@ import { inspectInWorker } from './inspect.js';
 import { MARKER, SKILL_DIR_PREFIX, failureFor, landSkill } from './land.js';
 import { MAX_PACKAGE_BYTES, MAX_PACKAGE_FILES } from './pkg/zip.js';
 import { InstallFailure } from './failure.js';
-import { StateError } from './state.js';
+import { StateError, writeJsonAtomic } from './state.js';
 import { validSlug } from './pkg/frontmatter.js';
 import { TRASH_ALERT, discard, emptyTrash, fsyncDir, leftInTrash } from './trash.js';
 
@@ -82,6 +82,10 @@ export function createSkills({
   const installs = () => state.read('installs', {});
   const putRec = (skillId, rec) => state.update('installs', {}, (d) => { if (rec) d[skillId] = rec; else delete d[skillId]; });
   const isRevoked = (rec, revoked = revokedSet(state)) => revoked.has('skill_version_id', rec.skill_version_id) || revoked.blocksSha(rec.package_sha256);
+  // #155: an enabled or disabled record with no copy of this skill in either area (an older client's uninstall moved it
+  // away) is stale: the skill is not installed. A revoked record lives in quarantine; never stale.
+  const stale = (skillId, rec) => (rec?.state === 'enabled' || rec?.state === 'disabled') && typeof rec.slug === 'string'
+    && validSlug(rec.slug) && ['enabled', 'disabled'].every((w) => readMarker(dirOf(rec.slug, w))?.skill_id !== skillId);
 
   // Moves a skill directory carrying this skill's marker; false when src is absent or not ours. dst must be absent or a
   // real directory carrying this skill's marker (that one is discarded); anything else there is INSTALL_TARGET_CONFLICT
@@ -381,7 +385,12 @@ export function createSkills({
       return close(it, rid, 'already installed');
     }
     j = journal(rid, { phase: 'accepted', response: res });
-    const prior = installs()[res.skill_id] ?? null;
+    let prior = installs()[res.skill_id] ?? null;
+    if (stale(res.skill_id, prior)) {
+      // Installed as new: a stale record would refuse the same version as not higher, and there is nothing to restore.
+      logger.warn(`skill ${prior.slug} version ${prior.version_no} is recorded but not in place; installing it as new`);
+      prior = null;
+    }
     const fail = (code, msg) => report(rid, it, { status: 'failed', error_code: code, error_message: msg });
     const refused = refusedBeforeDownload(res);
     if (refused) return fail(...refused);
@@ -714,6 +723,30 @@ export function createSkills({
     resumeRollbacks(ids);
   }
   resumeAll();
+
+  // #155: stale records are dropped at startup, once interrupted rollbacks were resumed; a skill with an intent, report
+  // or rollback still in flight is left to it. The dropped records are kept in <data dir>/stale/installs-<time>.json.
+  function dropStaleRecords() {
+    if (!journalListed) return 0;
+    const busy = busySkills();
+    const dropped = Object.fromEntries(Object.entries(installs()).filter(([id, rec]) => !busy.has(id) && stale(id, rec)));
+    const ids = Object.keys(dropped);
+    if (!ids.length) return 0;
+    const dir = path.join(dataDir, 'stale');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const stamp = iso().replace(/[:.]/g, '-');
+    let file = path.join(dir, `installs-${stamp}.json`);
+    for (let k = 2; exists(file); k++) file = path.join(dir, `installs-${stamp}.${k}.json`);
+    writeJsonAtomic(file, dropped);
+    state.update('installs', {}, (d) => { for (const id of ids) if (stale(id, d[id])) delete d[id]; });
+    logger.warn(`dropped ${ids.length} install record(s) of skills no longer in place; kept in ${file}`);
+    return ids.length;
+  }
+  try {
+    dropStaleRecords();
+  } catch (err) {
+    logger.warn(`stale install records were not dropped (${err.code ?? err.message}); tried again at the next start`);
+  }
 
   return {
     enforceRevocations,
