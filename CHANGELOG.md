@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Market: a skill whose install record outlived its files installs again (cws-marketplace #155).** An older client's uninstall could leave a record saying a version is installed while its directory is gone; every reinstall of that version was then refused as not higher. An install now treats such a record (no copy in the skills or disabled area, not revoked) as not installed, and the market client drops these records at startup, keeping them in `<market data dir>/stale/installs-<time>.json`. Skills with a request still in flight and revoked (quarantined) records are left alone.
+
 ## [2.41.0] - 2026-12-10
 
 ### Summary

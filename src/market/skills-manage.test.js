@@ -342,12 +342,74 @@ test('#155: after an uninstall moved the skill away, the same version installs a
   const { h, s } = await installed(t);
   const away = path.join(h.dataDir, 'moved-away');
   fs.renameSync(h.target, away);
-  await h.queue(['install', 1]);
-  assert.deepEqual(await s.runRound(), ['failed'], 'a stale record refuses the same version');
-  assert.deepEqual(h.results().at(-1).json, failure('INSTALL_TARGET_CONFLICT', 'not_higher'));
   assert.equal(dropUninstalledRecords(h.state, { skillsDir: h.skillsDir, dataDir: h.dataDir, log: () => {} }), 1);
   await h.queue(['install', 1]);
   assert.deepEqual(await s.runRound(), ['succeeded']);
   assert.equal(h.marker().version_no, 1);
   assert.equal(h.state.read('installs', {})[SKILL].version_no, 1);
+});
+
+test('#155: a stale record (copy gone, not revoked) installs the same version as new instead of not_higher', async (t) => {
+  const { h, s } = await installed(t, { versions: { 1: skillPackage(), 2: v2() } });
+  await h.queue(['upgrade', 2]);
+  assert.deepEqual(await s.runRound(), ['succeeded']);
+  fs.renameSync(h.target, path.join(h.dataDir, 'moved-away'));
+  await h.queue(['install', 2]);
+  assert.deepEqual(await s.runRound(), ['succeeded']);
+  assert.equal(h.marker().version_no, 2);
+  const rec = h.state.read('installs', {})[SKILL];
+  assert.deepEqual([rec.version_no, rec.state, rec.rollback ?? null], [2, 'enabled', null]);
+});
+
+test('#155: a stale disabled record installs as new into the enabled area', async (t) => {
+  const { h, s } = await installed(t);
+  await h.queue(['disable']);
+  assert.deepEqual(await s.runRound(), ['done']);
+  fs.rmSync(disabledDir(h), { recursive: true });
+  await h.queue(['install', 1]);
+  assert.deepEqual(await s.runRound(), ['succeeded']);
+  assert.equal(h.marker().version_no, 1);
+  assert.equal(h.state.read('installs', {})[SKILL].state, 'enabled');
+});
+
+test('#155: a copy still in the other area is not stale; the version rules apply', async (t) => {
+  const { h, s } = await installed(t, { versions: { 1: skillPackage(), 2: v2() } });
+  fs.mkdirSync(path.dirname(disabledDir(h)), { recursive: true });
+  fs.renameSync(h.target, disabledDir(h));
+  h.patch.c02 = () => ({ version_no: 1 });
+  await h.queue(['upgrade', 2]);
+  assert.deepEqual(await s.runRound(), ['failed']);
+  assert.deepEqual(h.results().at(-1).json, failure('INSTALL_TARGET_CONFLICT', 'not_higher'));
+});
+
+test('#155: a revoked record is never treated as stale', async (t) => {
+  const { h, s } = await installed(t);
+  h.state.write('revoked', { skill_version_id: [VID(1)] });
+  assert.equal(s.enforceRevocations(), 1);
+  fs.rmSync(qdir(h), { recursive: true });
+  h.make();
+  assert.equal(h.state.read('installs', {})[SKILL].state, 'revoked_disabled');
+});
+
+test('#155: startup drops stale records, keeps them under stale/, and leaves present and busy ones alone', async (t) => {
+  const { h } = await installed(t);
+  fs.renameSync(h.target, path.join(h.dataDir, 'moved-away'));
+  const other = '00000000-0000-7000-8000-00000000abcd';
+  h.state.update('installs', {}, (d) => { d[other] = { ...d[SKILL], slug: 'other-skill' }; });
+  await h.queue(['enable', null, other]);
+  h.make();
+  const recs = h.state.read('installs', {});
+  assert.equal(Object.hasOwn(recs, SKILL), false);
+  assert.ok(Object.hasOwn(recs, other), 'a skill with an intent queued is left alone');
+  const kept = fs.readdirSync(path.join(h.dataDir, 'stale'));
+  assert.equal(kept.length, 1);
+  const saved = JSON.parse(fs.readFileSync(path.join(h.dataDir, 'stale', kept[0]), 'utf8'));
+  assert.deepEqual(Object.keys(saved), [SKILL]);
+});
+
+test('#155: startup leaves an installed skill whose copy is in place alone', async (t) => {
+  const { h } = await installed(t);
+  h.make();
+  assert.ok(h.state.read('installs', {})[SKILL]);
+  assert.equal(fs.existsSync(path.join(h.dataDir, 'stale')), false);
 });
