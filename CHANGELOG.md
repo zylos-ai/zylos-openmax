@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Answer depth: the level's rule now travels with every fast or deep message.** The `<answer-depth>` element in the inbound header carries the level's core rule, so a model that does not open `references/message-context.md` first (seen with some non-Claude models, mostly in groups) still answers a fast message without lookups. Fast: decide before any tool call, and a question that needs a check first (product FAQ, usage or billing numbers, owner or permission checks) gets one sentence with the retry button. `SKILL.md` lists `<answer-depth>` first among the elements that send the Agent to Message Context.
+- **Answer depth: retry wording.** The retry button resends the message at medium; the docs and the rule now say so, and the Agent names levels only as the person sees them (快 / 中 / 深, Fast / Medium / Deep), never the internal values. The `answer_depth_retry` key keeps `"level":"deep"`, the value the client recognises it by.
+- **Answer depth: deep first line.** The first reply is one fixed line, 「在做，约 HH:MM（UTC+8）交」 / "On it, ready around HH:MM (UTC+8)". The bridge puts the current time and zone label on the element, from the Agent's configured `TZ`; with no zone configured the label reads `UTC` instead of a silently wrong local time.
+
 ## [2.41.0] - 2026-12-11
 
 ### Summary
