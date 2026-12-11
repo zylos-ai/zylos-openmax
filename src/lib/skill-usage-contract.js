@@ -9,7 +9,7 @@
  *   - member_id: the Agent's own member id in the org of the conversation
  *     (cws-core authorizeAgentSelfReport: the caller must be that Agent);
  *   - source_message_id: the user's message that started the turn;
- *   - reply_message_id: the turn's first Web reply, sent by this Agent (K3
+ *   - reply_message_id: the turn's last Web reply (wsb#1032), sent by this Agent (K3
  *     checks sender and that the conversation is a human ↔ Agent DM or a topic
  *     of one); one record per reply, upserted;
  *   - complete: true only when the turn's turn_end was seen and the list is

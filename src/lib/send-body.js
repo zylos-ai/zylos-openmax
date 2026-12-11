@@ -607,8 +607,8 @@ export async function sendStructuredMessage(conversationId, parsed, deps) {
     clientMsgIdSupplied: !!parsed.params.clientMsgId,
     ...(deps.runStore ? { store: deps.runStore } : {}),
   });
-  // Skills used this turn (OPENM-1396): record the turn's first delivered
-  // reply for the turn-end report to cws-core.
+  // Skills used this turn (OPENM-1396): record the delivered reply (the
+  // turn's last one wins, wsb#1032) for the turn-end report to cws-core.
   const firstReply = (deps.planFirstReply || planFirstReply)({
     sourceMessageId: deps.sourceMessageId ?? null,
     convId: conversationId,

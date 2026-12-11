@@ -79,6 +79,22 @@ function reporter(host, { responses = [], clockRef = { t: Date.now() }, ...opts 
 
 const exists = (host) => fs.existsSync(path.join(host.dir, `${S}.json`));
 
+test('wsb#1032: a reply sent in the wake-up turn after the first PUT does not move the follow-up — it goes to the first PUT\'s reply', async () => {
+  // cws-core keeps one record per source message (409
+  // SKILL_USAGE_SOURCE_ALREADY_REPORTED for another reply), so a reported
+  // record is not re-attached to a later reply from here.
+  const host = makeHost();
+  bgTurn(host);
+  const { r, puts } = reporter(host);
+  await r.tick();
+  assert.equal(puts[0].body.reply_message_id, REPLY);
+  planFirstReply({ sourceMessageId: S, convId: CONV, dir: host.dir }).settle('ok', '791234500000000999');
+  log(host, [wake(BG), toolRec('Skill', { skill: '行程方案规划' }), turnEnd()]);
+  await r.tick();
+  assert.equal(puts.length, 2);
+  assert.deepEqual(puts[1].body, { source_message_id: S, reply_message_id: REPLY, complete: true, skill_ids: [PICK] });
+});
+
 test('first PUT complete:false keeps the registration; the follow-up PUT goes to the same reply complete:true, once; then removed', async () => {
   const host = makeHost();
   bgTurn(host);
