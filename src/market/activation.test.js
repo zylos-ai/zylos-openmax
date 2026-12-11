@@ -9,6 +9,7 @@ import { Crash, crashingState } from './test-support/fake/skills.js';
 import {
   ACTIVATION_CHECK_MS, CONFIRM_WAIT_MS, DAILY_REQUESTS, DAILY_WELCOME_REQUESTS, IDLE_MIN_SECONDS, WELCOME_MAX_HOLD_MS, WELCOME_REQUEST_INTERVAL_MS, MAX_REQUESTS, NEW_SESSION_TEXT, REQUEST_COOLDOWN_MS,
   DAILY_HOOKS_REQUESTS, HOOKS_REQUEST_INTERVAL_MS, HOOKS_SESSION_TEXT, HOOKS_SETTLE_MS, QUICK_IDLE_SECONDS,
+  DAILY_SKILLS_REQUESTS, SKILLS_MAX_WAIT_MS, SKILLS_REQUEST_INTERVAL_MS, SKILLS_SESSION_TEXT, SKILLS_STUCK_ALERT,
   DAILY_RETRY_REQUESTS, DAILY_UPDATE_REQUESTS, DAILY_API_ERROR_REFUNDS, HOURLY_UPDATE_REQUESTS, UPDATE_REQUEST_INTERVAL_MS, CONTROL_ACK_DEADLINE_S, CONTROL_MAX_AGE_MS, PENDING_ALERT, PENDING_ALERT_MS, STATUS_MAX_AGE_MS, STUCK_ALERT, CONTROL_TIMEOUT_MS, ControlError, createControl, createActivation, readRuntimeStatus,
 } from './activation.js';
 import { createReconciler } from './reconcile.js';
@@ -2218,4 +2219,230 @@ test('hooks: no record without a held write; the Claude runtime is never asked f
   assert.equal(await a.tick(), 'none');
   assert.equal(f.controls.length, 0);
   assert.equal(hooksDoc(f)?.hooks ?? null, null);
+});
+
+// A zylos dir whose session-start marker is written at every session start (declarations and slot hooks in place).
+const markedZylos = () => {
+  const z = fakeZylos({ hooks: true });
+  ensureDeclarations(z);
+  return z;
+};
+// The activation for market skill changes; texts lists the content of each enqueued request.
+const skillsActivation = (f, { zylosDir = markedZylos(), enqueue = null } = {}) => {
+  const texts = [];
+  const control = f.withEnqueue(async (content) => { texts.push(content); return (enqueue ?? f.control.enqueue)(); });
+  return { a: f.make(f.state, { zylosDir, control }), zylosDir, texts };
+};
+const skillsDoc = (f) => f.state.read('activation', null);
+const changed = (f, a) => a.recordSkillChange({ at: new Date(f.clock.t).toISOString() });
+
+test('skills: a market skill turned off on an idle Agent asks for one new session on its own budget; a session after it ends the record', async (t) => {
+  const f = await harness(t, { deliver: false });
+  const { a, texts } = skillsActivation(f);
+  assert.equal(changed(f, a), 'pending');
+  f.advance(1000);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  assert.equal(await a.tick(), 'none', 'no template is pending');
+  assert.deepEqual(texts, [SKILLS_SESSION_TEXT]);
+  const doc = skillsDoc(f);
+  assert.deepEqual([doc.skills_requests.length, doc.requests.length, doc.update_requests.length, doc.hooks_requests.length], [1, 0, 0, 0]);
+  assert.deepEqual([doc.skills.request_count, doc.skills.control_id], [1, 1]);
+  // Waiting in the control queue: not asked again.
+  for (let i = 0; i < 3; i++) {
+    f.advance(SKILLS_REQUEST_INTERVAL_MS);
+    f.status({ idle_seconds: 600 });
+    await a.tick();
+  }
+  assert.equal(f.controls.length, 1);
+  // The session the request brought: the record ends.
+  f.statuses.set(1, 'done');
+  f.marker([], f.clock.t);
+  f.advance(1000);
+  f.status({ idle_seconds: 600 });
+  await a.tick();
+  assert.equal(skillsDoc(f).skills, null);
+  assert.ok(f.lines.some((l) => /a new session started after the market skill change/.test(l)));
+  f.advance(CONFIRM_WAIT_MS);
+  f.status({ idle_seconds: 600 });
+  await a.tick();
+  assert.equal(f.controls.length, 1);
+});
+
+test('skills: while the Agent is busy no session is asked for; it is asked for once the Agent is idle', async (t) => {
+  let open = true;
+  const f = await harness(t, { turn: () => open });
+  const { a } = skillsActivation(f);
+  changed(f, a);
+  f.status({ idle_seconds: 600 });
+  await a.tick();
+  open = false;
+  for (const over of [{ state: 'busy' }, { idle_seconds: QUICK_IDLE_SECONDS - 1 }, { active_tools: 1 }, { health: 'rate_limited' }]) {
+    f.advance(ACTIVATION_CHECK_MS);
+    f.status(over);
+    await a.tick();
+  }
+  f.advance(ACTIVATION_CHECK_MS);
+  fs.rmSync(f.statusFile);
+  await a.tick();
+  assert.equal(f.controls.length, 0);
+  assert.ok(skillsDoc(f).skills, 'the record waits');
+  f.advance(ACTIVATION_CHECK_MS);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  assert.equal(f.controls.length, 1);
+});
+
+test('skills: changes close together share one request; a change after the session it brought asks again', async (t) => {
+  const f = await harness(t, { deliver: false });
+  const { a } = skillsActivation(f);
+  changed(f, a);
+  f.advance(1000);
+  changed(f, a);
+  f.advance(1000);
+  changed(f, a);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  // One more while the request still waits in the control queue rides on it.
+  f.advance(1000);
+  changed(f, a);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  assert.equal(f.controls.length, 1);
+  assert.equal(skillsDoc(f).skills.changed_at, new Date(f.clock.t).toISOString());
+  // The session started; a later change needs another one, after SKILLS_REQUEST_INTERVAL_MS.
+  f.statuses.set(1, 'done');
+  f.advance(1000);
+  f.marker([], f.clock.t);
+  f.advance(1000);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  assert.equal(skillsDoc(f).skills, null);
+  changed(f, a);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  assert.equal(f.controls.length, 1);
+  f.advance(SKILLS_REQUEST_INTERVAL_MS);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  assert.equal(f.controls.length, 2);
+});
+
+test('skills: a template request in flight is joined, and no template request is made while the skills request is in flight', async (t) => {
+  const f = await harness(t, { deliver: false });
+  const { a } = skillsActivation(f);
+  // A template update the user ordered asks first.
+  f.adopt(A1, S1);
+  a.recordWrite({ adoptionId: A1, renderedSha: S1, at: new Date(f.clock.t).toISOString(), userInitiated: true });
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  assert.equal(f.controls.length, 1);
+  changed(f, a);
+  f.advance(SKILLS_REQUEST_INTERVAL_MS);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  assert.equal(f.controls.length, 1, 'the skills change rides on the template request');
+  // That session serves both.
+  f.statuses.set(1, 'done');
+  f.advance(1000);
+  f.marker([{ adoption_id: A1, rendered_sha256: S1 }], f.clock.t);
+  f.advance(1000);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  assert.equal(await a.tick(), 'confirmed');
+  assert.equal(skillsDoc(f).skills, null);
+
+  // The other way round: a skills request in flight holds back a template request.
+  const g = await harness(t, { deliver: false });
+  const { a: b } = skillsActivation(g);
+  changed(g, b);
+  g.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await b.tick();
+  assert.equal(g.controls.length, 1);
+  g.adopt(A1, S1);
+  b.recordWrite({ adoptionId: A1, renderedSha: S1, at: new Date(g.clock.t).toISOString(), userInitiated: true });
+  g.advance(UPDATE_REQUEST_INTERVAL_MS);
+  g.status({ idle_seconds: 600 });
+  await b.tick();
+  assert.equal(g.controls.length, 1);
+});
+
+test('skills: a refused enqueue is not counted and is tried again at the next check; nothing throws', async (t) => {
+  const f = await harness(t);
+  let refuse = true;
+  const { a } = skillsActivation(f, {
+    enqueue: async () => { if (refuse) throw new ControlError('control enqueue failed (exit 1)'); return f.control.enqueue(); },
+  });
+  changed(f, a);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  const doc = skillsDoc(f);
+  assert.deepEqual([doc.skills.request_count, doc.skills.requested_at, doc.skills_requests.length], [0, null, 0]);
+  assert.ok(f.lines.some((l) => /new session not requested: control enqueue failed/.test(l)));
+  refuse = false;
+  f.advance(ACTIVATION_CHECK_MS);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  assert.equal(f.controls.length, 1);
+  assert.equal(skillsDoc(f).skills.request_count, 1);
+});
+
+test('skills: MAX_REQUESTS requests without a session raise an alert and stop; a new change asks again', async (t) => {
+  const f = await harness(t);
+  const { a } = skillsActivation(f);
+  changed(f, a);
+  for (let i = 0; i < 8; i++) {
+    f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+    await a.tick();
+    f.advance(CONFIRM_WAIT_MS);
+  }
+  assert.equal(f.controls.length, MAX_REQUESTS);
+  assert.ok(skillsDoc(f).skills.stuck_at);
+  const alerts = () => f.state.read('status', { alerts: {} }).alerts;
+  assert.ok(alerts()[SKILLS_STUCK_ALERT]);
+  changed(f, a);
+  assert.equal(alerts()[SKILLS_STUCK_ALERT], undefined);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  assert.equal(f.controls.length, MAX_REQUESTS + 1);
+  // No more than DAILY_SKILLS_REQUESTS a UTC day, and the record ends SKILLS_MAX_WAIT_MS after its change.
+  assert.ok(DAILY_SKILLS_REQUESTS >= MAX_REQUESTS);
+  f.advance(SKILLS_MAX_WAIT_MS);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  assert.equal(skillsDoc(f).skills, null);
+  assert.equal(f.controls.length, MAX_REQUESTS + 1);
+});
+
+test('skills: without the session-start marker a delivered request ends the record', async (t) => {
+  const f = await harness(t);
+  const { a } = skillsActivation(f, { zylosDir: tmpHome() });
+  changed(f, a);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  assert.equal(f.controls.length, 1);
+  f.advance(ACTIVATION_CHECK_MS);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  assert.equal(skillsDoc(f).skills, null);
+  f.advance(CONFIRM_WAIT_MS);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  await a.tick();
+  assert.equal(f.controls.length, 1);
+});
+
+test('skills: a change while the session mode cannot be read waits for it; a state write that fails is logged, not thrown', async (t) => {
+  const f = await harness(t);
+  let mode = null;
+  const { a } = skillsActivation(f);
+  const b = f.make(f.state, { zylosDir: markedZylos(), control: f.control, mode: () => mode });
+  changed(f, b);
+  f.status({ idle_seconds: QUICK_IDLE_SECONDS });
+  assert.equal(await b.tick(), 'mode_unreadable');
+  assert.equal(f.controls.length, 0);
+  mode = 'legacy';
+  await b.tick();
+  assert.equal(f.controls.length, 1);
+  const broken = f.make({ ...f.state, update: () => { throw new Error('disk full'); }, read: f.state.read, clearAlert: f.state.clearAlert }, { zylosDir: markedZylos() });
+  assert.equal(broken.recordSkillChange(), 'failed');
+  assert.ok(f.lines.some((l) => /market skill change not recorded \(disk full\)/.test(l)));
+  assert.ok(a);
 });
