@@ -176,6 +176,7 @@ export function createRuntime({
     const http = createMarketHttp({ bffUrl: config.bff_url, auth, fetchImpl, logger, signal });
     const api = createMarketApi({ http });
     const orgs = createOrgs({ config, state, auth, logger });
+    let activation = null;
     const skills = createSkills({
       api, state, orgs, logger, bffUrl: config.bff_url, skillsDir, dataDir, emulatorOrigin: config.storage_emulator_origin ?? null, fetchImpl, signal,
       installsAllowed: pinned,
@@ -183,6 +184,8 @@ export function createRuntime({
         const e = revokedEntry(skillId, rec);
         if (e) enqueueUrgent(state, [e], { logger });
       },
+      // A skill turned off or uninstalled: the running session is renewed once the Agent is idle.
+      onSkillsChanged: ({ at }) => activation?.recordSkillChange({ at }),
     });
     let templates = null;
     let reconcile = null;
@@ -191,7 +194,7 @@ export function createRuntime({
     });
     const im = createOpenmaxIm({ zylosDir });
     const dashboard = createDashboard({ zylosDir, dataDir, fetchImpl, signal });
-    const activation = createActivation({ state, dataDir, zylosDir, logger, im, flush: () => reconcile?.flushUrgent(), dashboard });
+    activation = createActivation({ state, dataDir, zylosDir, logger, im, flush: () => reconcile?.flushUrgent(), dashboard });
     const starter = createStarter({
       api, state, orgs, logger, im, enabled: config.starter_message?.enabled !== false, activation,
       structured: config.starter_message?.structured !== false,

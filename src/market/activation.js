@@ -13,6 +13,8 @@ import { createGroupActivation } from './group-activation.js';
 // session next starts. The client asks for a new session itself once the Agent is idle, confirms from the shard
 // marker (injected.json) that the session was given the template, and reports template_activated to the market.
 // On zylos-core 1.x (a session mode is set) all of this is left to group-activation.js instead.
+// A market skill turned off or uninstalled is taken out of the skills directory, but a running session keeps the skill
+// it already listed; the same mechanism asks for a new session for it (recordSkillChange).
 
 export const ACTIVATION_CHECK_MS = 30 * 1000;
 // The runtime status must show this much idle time, in two consecutive samples.
@@ -46,6 +48,14 @@ export const HOOKS_REQUEST_INTERVAL_MS = 2 * 60 * 1000;
 export const DAILY_HOOKS_REQUESTS = 12;
 // The hooks are taken as still missing only once a session started at least this long ago (its launch adds them).
 export const HOOKS_SETTLE_MS = 60 * 1000;
+// A market skill turned off or uninstalled (recordSkillChange) is asked for the same way, on a budget of its own: at
+// least this long between two (changes closer together share one request), ...
+export const SKILLS_REQUEST_INTERVAL_MS = 2 * 60 * 1000;
+// ... and at most this many per UTC day (loop protection). At most MAX_REQUESTS requests per change.
+export const DAILY_SKILLS_REQUESTS = 12;
+// A skill change no session followed within this long is no longer asked for (the next session drops the skill anyway).
+export const SKILLS_MAX_WAIT_MS = 24 * 60 * 60 * 1000;
+export const SKILLS_STUCK_ALERT = 'skill_reload_stuck';
 // Most requests given back per UTC day after a model API problem (refundApiError); past it they count as before.
 export const DAILY_API_ERROR_REFUNDS = 12;
 // How long a delivered request is given to show up as a new session before it is made again.
@@ -64,6 +74,8 @@ export const NEW_SESSION_TEXT = 'Agent Market templates were updated and the mar
   + 'that the current session does not match them. Start a new session now with the new-session skill. Do not check whether one is needed.';
 export const HOOKS_SESSION_TEXT = 'An Agent Market template is waiting for its session-start hooks, which Codex loads only when a session starts. '
   + 'Start a new session now with the new-session skill. Do not check whether one is needed.';
+export const SKILLS_SESSION_TEXT = 'An Agent Market skill of this Agent was turned off or uninstalled, and the current session still lists it. '
+  + 'Start a new session now with the new-session skill. Do not check whether one is needed.';
 export const CONTROL_TIMEOUT_MS = 15_000;
 // The control queue gives up a request not delivered (or left running) after this; passed as its ack deadline. With
 // --no-ack-suffix the runtime marks a submitted request done itself, so the deadline only ends one that is stuck.
@@ -77,8 +89,8 @@ const MAX_DEFERRED = 50;
 const OUTSTANDING = new Set(['pending', 'running']);
 const EPOCH = new Date(0).toISOString();
 const EMPTY = Object.freeze({
-  pending: null, passive: null, hooks: null, requests: [], welcome_requests: [], update_requests: [], hooks_requests: [], retry_requests: [],
-  api_error_refunds: [], backfilled: false,
+  pending: null, passive: null, hooks: null, skills: null, requests: [], welcome_requests: [], update_requests: [], hooks_requests: [],
+  skills_requests: [], retry_requests: [], api_error_refunds: [], backfilled: false,
 });
 
 export const defaultStatusFile = (zylosDir) => path.join(zylosDir, 'activity-monitor', 'agent-status.json');
@@ -154,8 +166,8 @@ const utcDay = (t) => new Date(t).toISOString().slice(0, 10);
 const validTarget = (x) => x && isCanonicalUuid(x.adoption_id) && isSha256Hex(x.rendered_sha256);
 const isList = Array.isArray;
 
-// State document `activation`: {pending, passive, hooks, requests, welcome_requests, update_requests, hooks_requests,
-// retry_requests, backfilled}.
+// State document `activation`: {pending, passive, hooks, skills, requests, welcome_requests, update_requests, hooks_requests,
+// skills_requests, retry_requests, backfilled}.
 // pending is the one record of this Agent, {pending_since, written_at, targets: [{adoption_id, rendered_sha256}],
 // removed: [adoption_id], requested_at, request_count, control_id, delivered_at, seen_at, welcome: [adoption_id], user,
 // stuck_at} or null. written_at is the last change merged in; control_id the control queue item of the last request
@@ -174,6 +186,10 @@ const isList = Array.isArray;
 // control_id, delivered_at, given_up_at, missing_at} or null: one request at most (counted in hooks_requests), given_up_at
 // when it could not be enqueued, missing_at when a session started after it and the hooks were still missing. It ends
 // once the hooks are present or at until.
+// skills is the one record of market skills turned off or uninstalled, {since, changed_at, requested_at, request_count,
+// control_id, delivered_at, stuck_at} or null: changes close together share it (changed_at is the latest), each
+// request is counted in skills_requests. It ends once a session started after changed_at (on zylos-core 1.x once it
+// was handed to group-activation.js as a write event), or SKILLS_MAX_WAIT_MS after changed_at.
 // im: the openmax IM (available(), openTurn()); flush(): sends the urgent reconcile queue; control: the control queue;
 // mode(): the zylos session mode (sessionMode); dashboard: the Dashboard client used on zylos-core 1.x
 // (createGroupActivation).
@@ -188,14 +204,18 @@ export function createActivation({
     const pending = p && typeof p === 'object' && isList(p.targets) && isList(p.removed) && Number.isFinite(Date.parse(p.written_at)) ? p : null;
     const q = d?.passive;
     const h = d?.hooks;
+    const k = d?.skills;
     return {
       pending,
       passive: q && typeof q === 'object' && isList(q.targets) && q.targets.length ? q : null,
       hooks: h && typeof h === 'object' && Number.isFinite(Date.parse(h.since)) && Number.isFinite(Date.parse(h.until)) ? h : null,
+      skills: k && typeof k === 'object' && Number.isFinite(Date.parse(k.since)) && Number.isFinite(Date.parse(k.changed_at))
+        && Number.isSafeInteger(k.request_count) ? k : null,
       requests: times(d?.requests),
       welcome_requests: times(d?.welcome_requests),
       update_requests: times(d?.update_requests),
       hooks_requests: times(d?.hooks_requests),
+      skills_requests: times(d?.skills_requests),
       retry_requests: times(d?.retry_requests),
       api_error_refunds: times(d?.api_error_refunds),
       backfilled: d?.backfilled === true,
@@ -327,6 +347,7 @@ export function createActivation({
     welcome_requests: [WELCOME_REQUEST_INTERVAL_MS, DAILY_WELCOME_REQUESTS],
     update_requests: [UPDATE_REQUEST_INTERVAL_MS, DAILY_UPDATE_REQUESTS, HOURLY_UPDATE_REQUESTS],
     hooks_requests: [HOOKS_REQUEST_INTERVAL_MS, DAILY_HOOKS_REQUESTS],
+    skills_requests: [SKILLS_REQUEST_INTERVAL_MS, DAILY_SKILLS_REQUESTS],
     retry_requests: [0, DAILY_RETRY_REQUESTS],
   };
   function allowed(d, list) {
@@ -362,11 +383,12 @@ export function createActivation({
   // True while a starter message is held until the record is confirmed.
   const welcomeWaits = (p) => isList(p?.welcome) && p.welcome.some((id) => p.targets.some((x) => x.adoption_id === id));
 
-  // The budgets of the quick requests: a held starter message, a write the user ordered, or a write held for the Codex
-  // slot hooks.
-  const QUICK = { welcome: 'welcome_requests', update: 'update_requests', hooks: 'hooks_requests' };
-  // The record a request of the kind is made for.
-  const recordOf = (kind) => (kind === 'hooks' ? 'hooks' : 'pending');
+  // The budgets of the quick requests: a held starter message, a write the user ordered, a write held for the Codex
+  // slot hooks, or a market skill turned off or uninstalled.
+  const QUICK = { welcome: 'welcome_requests', update: 'update_requests', hooks: 'hooks_requests', skills: 'skills_requests' };
+  // The record a request of the kind is made for, and what the request asks the Agent.
+  const recordOf = (kind) => (kind === 'hooks' || kind === 'skills' ? kind : 'pending');
+  const TEXT = { hooks: HOOKS_SESSION_TEXT, skills: SKILLS_SESSION_TEXT };
 
   // Follows the last request of the record (key) in the control queue: 'outstanding' while it may still be delivered
   // (also when its state cannot be read), otherwise its id is dropped (the first time it is seen delivered is kept as
@@ -399,15 +421,22 @@ export function createActivation({
   // 'welcome' for a starter message, 'update' for a write the user ordered) is checked on its own budget and is not made
   // while the last one is still in flight; it does not wait CONFIRM_WAIT_MS after a request whose session already
   // started. A request for the Codex slot hooks is made once per hooks record, and not while a request of the pending
-  // record may still bring a session.
+  // record may still bring a session. A request for the skills record is made on its own budget, MAX_REQUESTS at most
+  // per change, and not while its last one or one of another record may still bring a session. No request of one record
+  // is made while one of another may still bring a session (that session serves them all).
   function mayRequest(d, kind = null) {
     if (kind === 'hooks') {
       const h = d.hooks;
       return Boolean(h) && !h.requested_at && !h.given_up_at && !h.missing_at && !Number.isSafeInteger(h.control_id)
-        && allowed(d, QUICK.hooks) && !inFlight(d.pending);
+        && allowed(d, QUICK.hooks) && !inFlight(d.pending) && !inFlight(d.skills);
+    }
+    if (kind === 'skills') {
+      const k = d.skills;
+      return Boolean(k) && !k.stuck_at && !Number.isSafeInteger(k.control_id) && k.request_count < MAX_REQUESTS && allowed(d, QUICK.skills)
+        && !inFlight(k) && !inFlight(d.pending) && !inFlight(d.hooks);
     }
     const p = d.pending;
-    if (!p || Number.isSafeInteger(p.control_id) || p.request_count >= MAX_REQUESTS) return false;
+    if (!p || Number.isSafeInteger(p.control_id) || p.request_count >= MAX_REQUESTS || inFlight(d.skills)) return false;
     if (kind === 'update' && p.user !== true) return false;
     if (kind) return allowed(d, QUICK[kind]) && !inFlight(p);
     if (!allowed(d, autoList(p))) return false;
@@ -441,7 +470,7 @@ export function createActivation({
       sampledAt = null;
       let id = null;
       try {
-        ({ id } = await control.enqueue(kind === 'hooks' ? HOOKS_SESSION_TEXT : NEW_SESSION_TEXT));
+        ({ id } = await control.enqueue(TEXT[kind] ?? NEW_SESSION_TEXT));
       } catch (err) {
         if (err.unknown) {
           logger.warn(`activation: new session requested, outcome unknown (${err.message}); waiting for it`);
@@ -649,6 +678,69 @@ export function createActivation({
     return r === 'requested' ? 'requested' : 'waiting';
   }
 
+  // Drops the skills record whose latest change is changedAt and withdraws its request.
+  async function dropSkills(changedAt) {
+    let id = null;
+    let dropped = false;
+    save((d) => {
+      if (d.skills?.changed_at !== changedAt) return;
+      id = d.skills.control_id ?? null;
+      d.skills = null;
+      dropped = true;
+    });
+    if (dropped) state.clearAlert(SKILLS_STUCK_ALERT);
+    await cancel(id);
+    return dropped;
+  }
+
+  // One step of the skills record (legacy path): 'reloaded' once a session started after its latest change (or, when
+  // no session-start marker can be written, once a request made after it was delivered), 'requested' when a new session
+  // was asked for now, 'stuck' past MAX_REQUESTS requests, 'expired' SKILLS_MAX_WAIT_MS after its latest change, 'busy' while
+  // the Agent is not idle, otherwise 'waiting' ('none' without a record). The request waits for a healthy Agent idle
+  // QUICK_IDLE_SECONDS with no open turn; the control queue delivers it only once the Agent is idle. A refused enqueue
+  // is taken back and tried again at a later check, as for a template.
+  async function skillsStep() {
+    const k = read().skills;
+    if (!k) return 'none';
+    const reloaded = async (c) => {
+      if (await dropSkills(c.changed_at)) logger.info('activation: a new session started after the market skill change; the session no longer lists the skill');
+      return 'reloaded';
+    };
+    if (sessionAfter(Date.parse(k.changed_at)) !== null) return reloaded(k);
+    const queued = Number.isSafeInteger(k.control_id) && (await followControl(k, 'skills')) === 'outstanding';
+    const cur = read().skills;
+    if (!cur) return 'none';
+    const asked = Date.parse(cur.requested_at);
+    if (!declarationsReady(zylosDir) && asked >= Date.parse(cur.changed_at) && Date.parse(cur.delivered_at ?? '') >= asked) return reloaded(cur);
+    if (now() - Date.parse(cur.changed_at) >= SKILLS_MAX_WAIT_MS) {
+      if (await dropSkills(cur.changed_at)) {
+        logger.warn(`activation: no new session followed the market skill change within ${SKILLS_MAX_WAIT_MS / 3600000} h; no longer asked for`);
+      }
+      return 'expired';
+    }
+    if (cur.stuck_at) return 'stuck';
+    if (queued || (cur.requested_at && now() - waitStart(cur) < CONFIRM_WAIT_MS)) return 'waiting';
+    if (cur.request_count >= MAX_REQUESTS) {
+      save((d) => { if (d.skills?.changed_at === cur.changed_at) d.skills.stuck_at = iso(); });
+      const msg = `market skill change not followed by a session after ${MAX_REQUESTS} new-session requests; waiting for the next session`;
+      if (state.setAlert(SKILLS_STUCK_ALERT, msg)) logger.warn(`activation: ${msg}`);
+      return 'stuck';
+    }
+    if (!mayRequest(read(), 'skills')) return 'waiting';
+    if (!(await idle(QUICK_IDLE_SECONDS))) return 'busy';
+    const r = await request('market skill turned off or uninstalled', 'skills');
+    return r === 'requested' || r === 'enqueue_failed' ? r : 'waiting';
+  }
+
+  // On zylos-core 1.x the skills record becomes one write event of group-activation.js (restarts each running group
+  // whose session started before the latest change, once idle) and ends.
+  function handOverSkills() {
+    const k = read().skills;
+    if (!k) return;
+    groups.recordSkills({ at: k.changed_at });
+    save((d) => { if (d.skills?.changed_at === k.changed_at) d.skills = null; });
+  }
+
   // On zylos-core 1.x: whether the Dashboard can be used, kept as the credential alert.
   async function checkDashboard() {
     if (!dashboard) return;
@@ -679,12 +771,22 @@ export function createActivation({
     }
     if (usesSessionGroups(m)) {
       await checkDashboard();
+      try {
+        handOverSkills();
+      } catch (err) {
+        logger.warn(`activation: market skill change not handed to the session groups: ${err.message}`);
+      }
       return groups.tick();
     }
     try {
       await hooksStep(onHooksReady);
     } catch (err) {
       logger.warn(`activation: Codex slot hooks check failed: ${err.message}`);
+    }
+    try {
+      await skillsStep();
+    } catch (err) {
+      logger.warn(`activation: market skill change check failed: ${err.message}`);
     }
     const marker = readMarker(dataDir);
     await confirmPassive(marker);
@@ -787,6 +889,32 @@ export function createActivation({
         q.targets = q.targets.filter((x) => x.adoption_id !== adoptionId);
         q.removed = [...q.removed.filter((x) => x !== adoptionId), adoptionId];
       });
+    },
+    // A market skill was turned off or uninstalled at `at`: the running session still lists it, so a new session is
+    // asked for once the Agent is idle (see skillsStep; on zylos-core 1.x each running session group is restarted once
+    // idle). Changes before the next check share one record, and so one session. Never throws.
+    recordSkillChange({ at = iso() } = {}) {
+      const t = Number.isFinite(Date.parse(at)) ? new Date(Date.parse(at)).toISOString() : iso();
+      try {
+        save((d) => {
+          const k = d.skills;
+          if (!k) {
+            d.skills = { since: t, changed_at: t, requested_at: null, request_count: 0, control_id: null, delivered_at: null };
+            return;
+          }
+          if (Date.parse(t) <= Date.parse(k.changed_at)) return;
+          k.changed_at = t;
+          // A new change gets its own requests.
+          k.request_count = 0;
+          delete k.stuck_at;
+        });
+        state.clearAlert(SKILLS_STUCK_ALERT);
+        logger.info('activation: a market skill was turned off or uninstalled; a new session is asked for once the Agent is idle');
+        return 'pending';
+      } catch (err) {
+        logger.warn(`activation: market skill change not recorded (${err.message}); the skill stays listed until the next session`);
+        return 'failed';
+      }
     },
     // template_inject_missing was reported for the adoption: its waiting activation is dropped, so no
     // template_activated can follow it.
