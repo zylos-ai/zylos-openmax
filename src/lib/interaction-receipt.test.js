@@ -7,6 +7,7 @@ import {
   receiptOrigin,
   resolveReplyConversationId,
   resolveReplyTarget,
+  startedTopicOf,
 } from './interaction-receipt.js';
 
 // Shaped after the sample in cws-docs interaction-receipt-contract.md.
@@ -249,4 +250,20 @@ test('a receipt whose origin names its own conversation is not a redirect', () =
   const t = resolveReplyTarget(selfOrigin);
   assert.equal(t.conversationId, 'sys-dm-0199');
   assert.equal(t.redirected, false);
+});
+
+test('a message that started a topic is answered in that topic, keeping its own message id as the source', () => {
+  const fromFrame = { id: '1024', type: 'TEXT', sender_type: 'HUMAN', conversation_id: 'group-1', topic_conversation_id: 'topic-9' };
+  assert.deepEqual(resolveReplyTarget(fromFrame), { conversationId: 'topic-9', redirected: true });
+  const fromRead = { id: '1024', type: 'TEXT', sender_type: 'HUMAN', conversation_id: 'group-1', posted_as_topic: true, topic: { subconversation_id: 'topic-9' } };
+  assert.deepEqual(resolveReplyTarget(fromRead), { conversationId: 'topic-9', redirected: true });
+  const nested = { id: '1024', conversation_id: 'group-1', message: { posted_as_topic: true, topic: { subconversation_id: 'topic-9' } } };
+  assert.equal(startedTopicOf(nested), 'topic-9');
+});
+
+test('a message a topic was opened on later is answered where it was posted', () => {
+  // Same message, same topic, but no mark: the topic came after the message.
+  const later = { id: '1024', type: 'TEXT', sender_type: 'HUMAN', conversation_id: 'group-1', topic: { subconversation_id: 'topic-9' } };
+  assert.deepEqual(resolveReplyTarget(later), { conversationId: 'group-1', redirected: false });
+  assert.equal(startedTopicOf({ ...later, posted_as_topic: false }), null);
 });

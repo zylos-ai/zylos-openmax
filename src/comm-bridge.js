@@ -1185,11 +1185,12 @@ function makeOrgMessageHandler(orgConfig, sessionRef, inboxLedger, wsRef, receip
                     || (await fetchMemberName(orgConfig.org_id, msg.sender_id))
                     || msg.sender_id;
     const msgType = (msg.type || msg.message?.type || '').toLowerCase();
-    // Where our answer goes. Same as the message's own conversation for
-    // everything except an interaction receipt, which arrives in the read-only
-    // `interaction_center` system DM and names the card's conversation in its
-    // body (see src/lib/interaction-receipt.js). Answering the system DM would
-    // be rejected by cws-comm, so the C4 envelope must carry the origin.
+    // Where our answer goes. Same as the message's own conversation except for
+    // a message that started a topic, which is answered in that topic, and an
+    // interaction receipt, which arrives in the read-only `interaction_center`
+    // system DM and names the card's conversation in its body (see
+    // src/lib/interaction-receipt.js). Answering the system DM would be
+    // rejected by cws-comm, so the C4 envelope must carry the origin.
     const replyTarget = resolveReplyTarget(msg);
     const replyConvId = replyTarget.conversationId;
     // Everything the model is shown about "which conversation is this" has to
@@ -1209,9 +1210,9 @@ function makeOrgMessageHandler(orgConfig, sessionRef, inboxLedger, wsRef, receip
       // the system DM. That is a wrong label, not a harmless one, so say so
       // rather than logging a resolved-looking type.
       if (replyConv) {
-        log(`receipt [${orgConfig.slug}] msg=${msg.id} reply target ${msg.conversation_id} -> ${replyConvId} (${replyConvType})`);
+        log(`redirect [${orgConfig.slug}] msg=${msg.id} reply target ${msg.conversation_id} -> ${replyConvId} (${replyConvType})`);
       } else {
-        warn(`receipt [${orgConfig.slug}] msg=${msg.id} reply target ${replyConvId} could not be fetched; framing falls back to ${replyConvType}`);
+        warn(`redirect [${orgConfig.slug}] msg=${msg.id} reply target ${replyConvId} could not be fetched; framing falls back to ${replyConvType}`);
       }
     }
     // Multi-session Core (`caps`, read once above): the endpoint names the reply
