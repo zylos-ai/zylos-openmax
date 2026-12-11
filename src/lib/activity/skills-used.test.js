@@ -769,9 +769,9 @@ test('the anchored log rewritten (shorter) under the scan → incomplete', () =>
   assert.ok(outcome(host, reg).reasons.includes('log_rewritten'));
 });
 
-// --- the first reply -----------------------------------------------------------------
+// --- the turn's reply (wsb#1032: the last one wins) ----------------------------------
 
-test('planFirstReply: unregistered / other conversation → null; first delivered reply wins; failures record nothing', () => {
+test('planFirstReply: unregistered / other conversation → null; the last delivered reply wins; failures record nothing', () => {
   const host = makeHost();
   const dir = host.stateDir;
   assert.equal(planFirstReply({ sourceMessageId: S, convId: CONV, dir }), null);
@@ -786,9 +786,42 @@ test('planFirstReply: unregistered / other conversation → null; first delivere
   const p2 = planFirstReply({ sourceMessageId: S, convId: CONV, dir });
   const p3 = planFirstReply({ sourceMessageId: S, convId: CONV, dir }); // a concurrent sender
   p2.settle('ok', '7400000000000000002');
+  assert.equal(readFirstReply(S, { dir }), '7400000000000000002', 'a single reply is recorded');
   p3.settle('ok', '7400000000000000003');
-  assert.equal(readFirstReply(S, { dir }), '7400000000000000002');
-  assert.equal(planFirstReply({ sourceMessageId: S, convId: CONV, dir }), null, 'recorded → no further plan');
+  assert.equal(readFirstReply(S, { dir }), '7400000000000000003', 'the later settle replaces it');
+  const p4 = planFirstReply({ sourceMessageId: S, convId: CONV, dir });
+  assert.ok(p4, 'a reply already recorded → still planned');
+  p4.settle('rejected', '7400000000000000004');
+  p4.settle('ok', 'not-a-message-id');
+  assert.equal(readFirstReply(S, { dir }), '7400000000000000003', 'a failed later reply keeps the earlier one');
+  assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp')), [], 'no temp file left behind');
+});
+
+test('wsb#1032: the skill record goes on the turn\'s LAST reply, text or card', async () => {
+  const host = makeHost();
+  const dir = host.stateDir;
+  let n = 0;
+  const cases = {
+    'single reply': ['text'],
+    'text then card → the card': ['text', 'card'],
+    'card then text → the text': ['card', 'text'],
+    'progress replies → only the last': ['text', 'text', 'card', 'text', 'text'],
+  };
+  for (const [name, kinds] of Object.entries(cases)) {
+    const id = `70000000000000${String(++n).padStart(4, '0')}`;
+    assert.equal(register(host, { id, selected: ['local:weekly-report'] }), true);
+    let last = null;
+    for (const [i, kind] of kinds.entries()) {
+      const mid = `74000000000${String(n).padStart(4, '0')}${String(i).padStart(4, '0')}`;
+      const plan = planFirstReply({ sourceMessageId: id, convId: CONV, dir });
+      assert.ok(plan, `${name}: reply ${i} is planned`);
+      // eslint-disable-next-line no-await-in-loop
+      if (kind === 'card') await postRecordingFirstReply(async () => ({ message_id: mid, action_ids: ['a'] }), plan)('/p', {});
+      else plan.settle('ok', mid);
+      last = mid;
+    }
+    assert.equal(readFirstReply(id, { dir }), last, name);
+  }
 });
 
 // --- report decision ---------------------------------------------------------------------

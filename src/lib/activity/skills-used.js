@@ -2,8 +2,9 @@
  * "Skills used this turn" (OPENM-1396, wsb#830 PRD §6.5, tech-plan-delta
  * 11-27 §3.3, route (b)): once a turn of an OpenMax Web DM has ENDED, the
  * plugin reports the skills the turn called to cws-core (K3,
- * skill-usage-contract.js), which projects them onto the turn's first reply.
- * Nothing rides on the reply itself any more.
+ * skill-usage-contract.js), which projects them onto the turn's last reply
+ * (wsb#1032, qi.lun 12-11: the line goes on the turn's LAST reply, card or
+ * text; it was the first one before). Nothing rides on the reply itself.
  *
  * Lifecycle of one turn (all state in <dir>/<source message id>.json, written
  * only by the comm-bridge process; the sender writes <id>.reply):
@@ -13,7 +14,9 @@
  *      picked, possibly none. It records where each recent session log ends,
  *      so the turn is read from there on, never from a tail.
  *   2. the sender (scripts/send.js, send-body.js) records the message id of
- *      the turn's first delivered reply (planFirstReply → <id>.reply, 'wx').
+ *      each delivered reply of the turn, the later replacing the earlier
+ *      (planFirstReply → <id>.reply): the last one is on file when the turn
+ *      ends. (The `FirstReply` names predate wsb#1032 and are kept.)
  *   3. a background task (skill-usage-reporter.js) advances the scan of the
  *      session log incrementally (advanceScan, a stored byte offset per log)
  *      until the turn's turn_end, decides the report (resolveTurnOutcome /
@@ -120,7 +123,7 @@ export const MAX_SKILLS_USED_IDS = 50;
 export const SKILL_TURN_RETENTION_MS = 24 * 60 * 60 * 1000;
 /** No turn_end by then → the turn is reported incomplete. */
 export const TURN_END_WAIT_MS = 12 * 60 * 60 * 1000;
-/** After the turn_end, how long the first reply's id may still arrive. */
+/** After the turn_end, how long a reply's id may still arrive when none did. */
 export const REPLY_WAIT_MS = 5 * 60 * 1000;
 /**
  * How long a message merged into another message's turn waits, after its own
@@ -367,14 +370,16 @@ export function sweepOrphans({ dir = SKILLS_USED_DIR, now = Date.now() } = {}) {
   }
 }
 
-// ── the first reply (scripts/send.js, send-body.js) ───────────────────────────
+// ── the turn's reply (scripts/send.js, send-body.js) ──────────────────────────
 
 /**
- * Plan recording the turn's first reply. Null unless the reply names its
+ * Plan recording a reply of the turn. Null unless the reply names its
  * inbound message (`|msg:<id>`) and that message's turn is registered for
  * this conversation. settle('ok', messageId) records the delivered reply's
- * message id unless an earlier reply already did ('wx': the first delivered
- * reply wins); any other outcome records nothing, so the next reply may.
+ * message id, replacing any earlier reply's (wsb#1032: the LAST delivered
+ * reply of the turn wins, text or card); any other outcome records nothing
+ * and keeps the earlier one. A followed turn (OPENM-1734) re-reports to the
+ * reply it was first reported with (reg.follow), whatever is recorded later.
  * @returns {null | { settle: (outcome: string, messageId?: string|null) => void }}
  */
 export function planFirstReply({ sourceMessageId, convId, dir = SKILLS_USED_DIR }) {
@@ -383,14 +388,12 @@ export function planFirstReply({ sourceMessageId, convId, dir = SKILLS_USED_DIR 
     if (!validMessageId(id) || !convId) return null;
     const reg = readJson(regPath(dir, id));
     if (!reg || reg.conversation_id !== convId) return null;
-    if (fs.existsSync(replyPath(dir, id))) return null;
     return {
       settle(outcome, messageId) {
         try {
           const mid = messageId == null ? '' : String(messageId);
           if (outcome !== 'ok' || !validMessageId(mid)) return;
-          const fd = fs.openSync(replyPath(dir, id), 'wx', 0o600);
-          try { fs.writeSync(fd, JSON.stringify({ reply_message_id: mid, at: Date.now() })); } finally { fs.closeSync(fd); }
+          writeJson(replyPath(dir, id), { reply_message_id: mid, at: Date.now() });
         } catch {}
       },
     };
@@ -401,8 +404,8 @@ export function planFirstReply({ sourceMessageId, convId, dir = SKILLS_USED_DIR 
 
 /**
  * Wrap a card POST (…/interaction-requests) so a delivered card is recorded as
- * the turn's first reply, like a text reply: a card sent before any
- * text is the reply the turn's skills belong to, and the later text is not.
+ * a reply of the turn, like a text reply: a card that is the turn's last
+ * reply is the one the turn's skills belong to (wsb#1032).
  * Settles on the POST's own success, with the card's message id, so a card
  * the server accepted is recorded even if the caller later refuses the
  * response (e.g. no action_ids). A failed POST records nothing.
@@ -1408,7 +1411,7 @@ export function decideReport({ reg, outcome, replyMessageId, now = Date.now() })
 //   recognized as final, makes its turn a follow-up turn without ending the
 //   call — it stays pending (已指定).
 // Once every call has ended (its final wake-up) and those turns ended, the message is
-// re-reported to the SAME first reply, complete, with the skills of the first
+// re-reported to the SAME reply as the first report, complete, with the skills of the first
 // and follow-up turns — only when every skill the user picked is among them
 // (a subagent's own skills are not seen). Otherwise nothing more is reported:
 // only incomplete → complete, never back, never "not used" (cws-core keeps a

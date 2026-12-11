@@ -8,8 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 // OPENM-1396: comm.send with sourceMessageId is a reply path like c4-send —
-// the turn's first delivered reply is recorded for the skill-usage report
-// (activity/skills-used.js); nothing is added to the body.
+// each delivered reply is recorded for the skill-usage report, the turn's
+// LAST one winning, text or card (wsb#1032; activity/skills-used.js);
+// nothing is added to the body.
 
 const cliPath = fileURLToPath(new URL('./comm.js', import.meta.url));
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'om-comm-first-reply-home-'));
@@ -29,6 +30,10 @@ const replyOf = (src = SRC) => {
   try { return JSON.parse(fs.readFileSync(path.join(STATE, `${src}.reply`), 'utf8')).reply_message_id; } catch { return null; }
 };
 
+// Message ids the fake server hands out: distinct across send() calls, so a
+// later reply is told apart from an earlier one (text …2NNN, card …3NNN).
+let seq = 0;
+
 async function send(params, status = 200, verb = 'comm.send') {
   const posts = [];
   const server = createServer((req, res) => {
@@ -38,11 +43,12 @@ async function send(params, status = 200, verb = 'comm.send') {
       const raw = Buffer.concat(chunks).toString('utf8');
       if (req.method === 'POST') posts.push(JSON.parse(raw));
       res.writeHead(status, { 'content-type': 'application/json' });
-      let out = { id: `740000000000000200${posts.length}` };
+      const n = String(++seq).padStart(3, '0');
+      let out = { id: `7400000000000002${n}` };
       if (req.url.endsWith('/interaction-requests')) {
         const body = JSON.parse(raw);
         out = {
-          message_id: `740000000000000300${posts.length}`,
+          message_id: `7400000000000003${n}`,
           action_ids: (body.choice?.options || []).map((_, i) => `act_${i}`),
           form_option_ids: Object.fromEntries((body.form?.fields || []).filter((f) => f.type !== 'text').map((f) => [f.key, f.options.map((_, i) => `opt_${i}`)])),
         };
@@ -75,18 +81,29 @@ async function send(params, status = 200, verb = 'comm.send') {
   }
 }
 
-test('comm.send with sourceMessageId records the first delivered reply only; body unchanged', async () => {
+test('comm.send with sourceMessageId records the last delivered reply; body unchanged', async () => {
   registerTurn();
   let r = await send({ conversationId: CONV, content: 'first', sourceMessageId: SRC }, 400);
   assert.equal(r.ok, false);
   assert.equal(replyOf(), null, 'a rejected send records nothing');
   r = await send({ conversationId: CONV, content: 'second', sourceMessageId: SRC });
   assert.equal(r.ok, true, r.stderr);
-  assert.equal(replyOf(), '7400000000000002001');
+  const single = replyOf();
+  assert.match(single || '', /^7400000000000002\d{3}$/, 'a single reply is recorded');
   assert.equal('metadata' in r.posts[0], false);
-  r = await send({ conversationId: CONV, content: 'third', sourceMessageId: SRC });
-  assert.equal(r.ok, true, r.stderr);
-  assert.equal(replyOf(), '7400000000000002001', 'later replies do not replace it');
+  // Several progress replies: only the last one carries the record.
+  const ids = [];
+  for (const content of ['进度 1', '进度 2', '结果']) {
+    // eslint-disable-next-line no-await-in-loop
+    r = await send({ conversationId: CONV, content, sourceMessageId: SRC });
+    assert.equal(r.ok, true, r.stderr);
+    ids.push(replyOf());
+  }
+  assert.equal(new Set([single, ...ids]).size, 4, 'each reply replaced the one before');
+  const last = ids.at(-1);
+  r = await send({ conversationId: CONV, content: 'fourth', sourceMessageId: SRC }, 400);
+  assert.equal(r.ok, false);
+  assert.equal(replyOf(), last, 'a rejected later send keeps the earlier record');
 });
 
 test('comm.send without sourceMessageId, or for an unregistered message, records nothing', async () => {
@@ -98,13 +115,13 @@ test('comm.send without sourceMessageId, or for an unregistered message, records
   assert.equal(replyOf(src), null);
 });
 
-// A card sent before any text is the turn's first reply.
+// wsb#1032: the turn's last reply carries the record, card or text.
 for (const [verb, params] of [
   ['comm.send_card', { title: '继续吗', text: '要继续吗', options: ['是', '否'] }],
   ['comm.ask_card', { kind: 'confirm', askedOf: 'm-owner', title: '继续吗', text: '要继续吗', options: ['是', '否'] }],
   ['comm.ask', { interactionType: 'form', kind: 'survey', askedOf: 'm-owner', title: '选一个', fields: [{ key: 'q1', label: '哪个', options: ['A', 'B'] }] }],
 ]) {
-  test(`${verb} with sourceMessageId records a card-first reply; the later text does not replace it`, async () => {
+  test(`${verb} with sourceMessageId: card then text → the text wins; text then card → the card wins`, async () => {
     const src = { 'comm.send_card': '7300000000000002011', 'comm.ask_card': '7300000000000002012', 'comm.ask': '7300000000000002013' }[verb];
     registerTurn(CONV, src);
     let r = await send({ conversationId: CONV, sourceMessageId: src, ...params }, 400, verb);
@@ -116,6 +133,9 @@ for (const [verb, params] of [
     assert.match(cardId || '', /^7400000000000003/, `card message id recorded, got ${cardId}`);
     r = await send({ conversationId: CONV, content: 'text after the card', sourceMessageId: src });
     assert.equal(r.ok, true, r.stderr);
-    assert.equal(replyOf(src), cardId);
+    assert.match(replyOf(src) || '', /^7400000000000002/, 'card then text → the text replaces the card');
+    r = await send({ conversationId: CONV, sourceMessageId: src, ...params }, 200, verb);
+    assert.equal(r.ok, true, r.stderr);
+    assert.match(replyOf(src) || '', /^7400000000000003/, 'text then card → the card replaces the text');
   });
 }

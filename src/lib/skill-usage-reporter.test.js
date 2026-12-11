@@ -41,7 +41,7 @@ function makeHost() {
 
 const log = (host, recs) => fs.appendFileSync(path.join(host.projDir, 's.jsonl'), recs.map((r) => `${JSON.stringify(r)}\n`).join(''));
 
-/** A turn registered at `t`, its log written up to turn_end, its first reply recorded. */
+/** A turn registered at `t`, its log written up to turn_end, its reply recorded. */
 function endedTurn(host, { id = S, selected = [], skills = ['weekly-report'], t = Date.now(), reply = REPLY } = {}) {
   assert.ok(registerSkillTurn({
     sourceMessageId: id, conversationId: CONV, orgId: ORG, memberId: AGENT, selectedSkillIds: selected,
@@ -132,6 +132,23 @@ test('ended turn with a reply → one PUT to the turn\'s org as the Agent; regis
   assert.equal(fs.existsSync(path.join(host.dir, `${S}.reply`)), false);
   await r.tick();
   assert.equal(puts.length, 1);
+});
+
+test('wsb#1032: several replies in the turn → the PUT names the LAST one (card or text)', async () => {
+  const host = makeHost();
+  registerSkillTurn({ sourceMessageId: S, conversationId: CONV, orgId: ORG, memberId: AGENT, dir: host.dir, homeDir: host.home, zylosDir: host.zylosDir });
+  log(host, [userRec(inbound()), skillRec('weekly-report')]);
+  const { r, puts } = reporter(host);
+  for (const rid of ['740000000000000101', '740000000000000102', '740000000000000103']) {
+    planFirstReply({ sourceMessageId: S, convId: CONV, dir: host.dir }).settle('ok', rid);
+    // eslint-disable-next-line no-await-in-loop
+    await r.tick();
+    assert.equal(puts.length, 0, 'nothing is sent before the turn_end');
+  }
+  log(host, [turnEnd()]);
+  await r.tick();
+  assert.equal(puts.length, 1);
+  assert.equal(puts[0].body.reply_message_id, '740000000000000103');
 });
 
 test('turn still running → no PUT; reported on the tick after its turn_end', async () => {

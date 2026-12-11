@@ -475,7 +475,7 @@ test('T11: a legacy thread endpoint is sent to its leading conversation, no pare
   }
 });
 
-// ── OPENM-1396: the turn's first delivered reply is recorded (no metadata) ────
+// ── OPENM-1396: the turn's delivered reply is recorded, the last one winning (wsb#1032; no metadata) ──
 
 const SKILLS_STATE_DIR = path.join(tmpHome, 'zylos/components/openmax/runtime/skills-used');
 
@@ -513,7 +513,7 @@ function startNumericServer({ fail = [] } = {}) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, posts, port: server.address().port })));
 }
 
-test('text — the first chunk of the first reply is recorded; later chunks / replies are not; no metadata is added', async () => {
+test('text — a reply is recorded by its first chunk; a later reply replaces it (wsb#1032: the last reply wins); no metadata is added', async () => {
   const conv = 'conv-skills-1396';
   const src = '7300000000000001396';
   registerTurn(conv, src);
@@ -522,10 +522,10 @@ test('text — the first chunk of the first reply is recorded; later chunks / re
     let r = await runSend(port, `${conv}|msg:${src}`, `${'a'.repeat(4500)}\n\n${'b'.repeat(4500)}`);
     assert.equal(r.code, 0, r.stderr);
     const first = replyOf(src);
+    assert.equal(first, '7400000000000000001', 'the first chunk, not a later one');
     r = await runSend(port, `${conv}|msg:${src}`, 'second reply');
     assert.equal(r.code, 0, r.stderr);
-    assert.equal(replyOf(src), first, 'a later reply does not replace it');
-    assert.equal(first, '7400000000000000001');
+    assert.equal(replyOf(src), String(7400000000000000000n + BigInt(posts.length)), 'the later reply replaces it');
     // A reply to an unregistered message records nothing.
     r = await runSend(port, `${conv}|msg:7300000000000000001`, 'other');
     assert.equal(r.code, 0, r.stderr);
@@ -544,7 +544,7 @@ test('text — the first chunk of the first reply is recorded; later chunks / re
   for (const { body } of sends) assert.equal('metadata' in body, false, 'no skills-used item on any reply');
 });
 
-test('text — a first send rejected with 400 records nothing; the next delivered reply is the first reply', async () => {
+test('text — a first send rejected with 400 records nothing; the next delivered reply is recorded', async () => {
   const conv = 'conv-skills-1396-400';
   const src = '7300000000000001397';
   registerTurn(conv, src);
@@ -583,17 +583,21 @@ test('[MEDIA] — a rejected send records nothing; a delivered one is recorded',
   for (const { body } of sends) assert.equal('metadata' in body, false);
 });
 
-test('a [CARD] sent before any text is recorded as the turn\'s first reply; the later text is not', async () => {
+test('wsb#1032: [CARD] then text → the text is recorded; text then [CARD] → the card is', async () => {
   const src = '7300000000000001401';
   registerTurn(DISPATCH_CONV, src);
   const card = { kind: 'confirm', askedOf: 'm-owner', title: '继续吗', text: '要继续吗', options: ['是', '否'] };
   let r = await dispatch(`${DISPATCH_CONV}|msg:${src}`, `[CARD]${JSON.stringify(card)}`);
   assert.equal(r.code, 0, r.stderr);
   const cardId = JSON.parse(r.stdout).message_id;
-  assert.equal(replyOf(src), cardId, 'the card is the first reply');
+  assert.equal(replyOf(src), cardId, 'the card is recorded');
   r = await dispatch(`${DISPATCH_CONV}|msg:${src}`, 'and here is the text');
   assert.equal(r.code, 0, r.stderr);
-  assert.equal(replyOf(src), cardId, 'the later text does not replace it');
+  const textId = replyOf(src);
+  assert.match(textId || '', /^7300000000000001\d{3}$/, 'the later text replaces the card');
+  r = await dispatch(`${DISPATCH_CONV}|msg:${src}`, `[CARD]${JSON.stringify(card)}`);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(replyOf(src), JSON.parse(r.stdout).message_id, 'a card after the text replaces it');
 });
 
 test('a [CARD] display card is recorded too; a card to an unregistered message records nothing', async () => {

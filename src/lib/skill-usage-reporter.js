@@ -19,7 +19,7 @@
  *   - a turn left with background work (OPENM-1734, skills-used.js
  *     `followable`): after its first, incomplete PUT the registration is kept
  *     and its wake-up turns are read on (advanceFollow); when they prove the
- *     list whole it is PUT once more to the same first reply, complete, and
+ *     list whole it is PUT once more to the same reply, complete, and
  *     removed; when they cannot, it is removed with nothing more sent.
  *
  * PUT outcomes (skill-usage-contract.js): a 404 whose body carries

@@ -131,9 +131,9 @@ async function sendText(ep, text) {
   const plan = bodies.length
     ? planReplyMetadata({ convId, sourceMessageId: ep.sourceMessageId, kind: 'text', bodyHash: () => semanticBodyHash(bodies[0]), newKey: newClientMsgId })
     : null;
-  // Skills used this turn (OPENM-1396): the turn's first delivered reply is
-  // recorded (its first chunk's message id) for the turn-end report to
-  // cws-core; null when the turn is not registered or a reply was recorded.
+  // Skills used this turn (OPENM-1396): each delivered reply is recorded (its
+  // first chunk's message id), the last one of the turn winning (wsb#1032),
+  // for the turn-end report to cws-core; null when the turn is not registered.
   const firstReply = bodies.length
     ? planFirstReply({ sourceMessageId: ep.sourceMessageId, convId })
     : null;
@@ -332,7 +332,7 @@ async function main() {
       // the same client_msg_id and cannot post a second card.
       const cardConvId = ep.conversationId;
       // Skills used this turn (OPENM-1396): a card (choice, form or
-      // display) can be the turn's first reply, recorded like a text one.
+      // display) can be the turn's last reply, recorded like a text one.
       const firstReply = planFirstReply({ sourceMessageId: ep.sourceMessageId, convId: cardConvId });
       result = await sendCardMessage(cardConvId, card, {
         post: postRecordingFirstReply(authRetryPost('[CARD]'), firstReply),
