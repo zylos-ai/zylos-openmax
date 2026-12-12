@@ -68,7 +68,6 @@ dependencies:
   - comm-bridge
 c4:
   delivery: stdin
-# Send attachments per the comm-bridge rules.
 c4_capabilities:
   attachments: true
 sandbox:
