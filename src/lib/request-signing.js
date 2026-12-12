@@ -98,8 +98,16 @@ export function mapSigningError(err, { maxBodyBytes = 0, bodyBytes = 0 } = {}) {
       return signingError(400, code,
         `request signing refused: the request body${bodyBytes ? ` (${bodyBytes} bytes)` : ''} exceeds the signing limit${maxBodyBytes ? ` of ${maxBodyBytes} bytes` : ''}; send less data per call. ${NOTHING_SENT}`, err);
     case SIGNING_ERROR_CODES.SHOP_NOT_AUTHORIZED:
+      // What the merchant must do when the shop is missing depends on the
+      // connector and the server (an ACTIVE connection cannot be
+      // re-authorized), so the server's own detail is passed through; the
+      // fallback is only for a server that sends none.
       return signingError(400, code,
-        `request signing refused: the shop named in this request (shop_cipher) is not one this connection authorized. List the connection's authorized shops first (its get_authorized_shops action) and pass one of the returned shop_cipher values; if the shop is missing, the user must re-authorize the connection to include it. ${NOTHING_SENT}`, err);
+        `request signing refused: the shop named in this request (shop_cipher) is not one this connection authorized. List the connection's authorized shops first (its get_authorized_shops action) and pass one of the returned shop_cipher values. ${
+          err && err.message
+            ? `If the shop is missing, follow the server: ${err.message}`
+            : 'If the shop is missing, an active connection cannot be re-authorized: ask the user to create a new connection with the same seller account, grant it to this Agent, then disconnect the old one.'
+        } ${NOTHING_SENT}`, err);
     case SIGNING_ERROR_CODES.CLIENT_UPGRADE_REQUIRED:
       return clientUpgradeError(err);
     default:

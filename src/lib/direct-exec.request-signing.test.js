@@ -209,6 +209,27 @@ for (const [code, status, re] of [
   });
 }
 
+test('signing: CONNECT_SHOP_NOT_AUTHORIZED passes the server detail through, never the old re-authorize line', async () => {
+  const detail = 'shop not authorized for this connection (get_authorized_shops). The shop list is saved at authorization: if a shop\'s cipher is refused, including a shop that newly appears in get_authorized_shops, an active connection cannot be re-authorized: ask the merchant to create a new connection in OpenMax with the same seller account, grant it to the Agent, then disconnect the old one';
+  const { impl, calls } = fakeFetch();
+  const signer = fakeSigner([httpError(400, 'CONNECT_SHOP_NOT_AUTHORIZED', detail)]);
+  await assert.rejects(() => invoke({}, { fetchImpl: impl, signRequest: signer.fn }),
+    (e) => e.status === 400 && e.code === 'CONNECT_SHOP_NOT_AUTHORIZED' && e.sent === false
+      && e.message.includes(`follow the server: ${detail}`)
+      && !/must re-authorize the connection/.test(e.message) && /Nothing was sent/.test(e.message));
+  assert.equal(calls.length, 0);
+});
+
+test('signing: CONNECT_SHOP_NOT_AUTHORIZED without a server detail → new-connection fallback', async () => {
+  const { impl, calls } = fakeFetch();
+  const signer = fakeSigner([httpError(400, 'CONNECT_SHOP_NOT_AUTHORIZED', '')]);
+  await assert.rejects(() => invoke({}, { fetchImpl: impl, signRequest: signer.fn }),
+    (e) => e.code === 'CONNECT_SHOP_NOT_AUTHORIZED'
+      && /an active connection cannot be re-authorized: ask the user to create a new connection with the same seller account, grant it to this Agent, then disconnect the old one/.test(e.message)
+      && !/follow the server/.test(e.message));
+  assert.equal(calls.length, 0);
+});
+
 test('signing: another server code (e.g. NOT_AUTHORIZED 403) keeps its status and code', async () => {
   const { impl, calls } = fakeFetch();
   const signer = fakeSigner([httpError(403, 'CONNECT_NOT_AUTHORIZED', 'agent not bound')]);
