@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- An Agent mentioned in the first message of a topic that was opened together with that message now answers in the topic, not in the main conversation. The bridge recognises the server's mark on such a message (`topic_conversation_id` on the realtime frame, or `posted_as_topic` with `topic.subconversation_id` on the message read) and routes the reply, its session group and framing to the topic. A message a topic was opened on later carries no mark and is still answered where it was posted. Servers that do not send the mark behave as before.
+
 ## [2.41.0] - 2026-12-11
 
 ### Summary
