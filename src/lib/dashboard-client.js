@@ -41,6 +41,7 @@
  */
 
 import fs from 'fs';
+import http from 'node:http';
 import path from 'path';
 import { execFile as execFileCb } from 'child_process';
 import { promisify } from 'util';
@@ -70,6 +71,46 @@ function persistKeyToConfig(key) {
   persistKeyToConfigSection('metricsReport')(key);
 }
 
+// Only the main service supplies this transport. Core checks the component
+// on each new connection, so all Dashboard callers share its keep-alive pool.
+export function createDashboardSocket({
+  socketPath = path.join(zylosDir(), 'sock/dashboard.sock'),
+  component = process.env.ZYLOS_COMPONENT || 'openmax',
+} = {}) {
+  const agent = new http.Agent({ keepAlive: true });
+  function available() {
+    return fs.statSync(socketPath, { throwIfNoEntry: false }) !== undefined;
+  }
+
+  async function request(method, pathname, body, timeout) {
+    const signal = AbortSignal.timeout(timeout);
+    const res = await new Promise((resolve, reject) => {
+      const req = http.request({
+        socketPath, agent, method, path: pathname, signal,
+        headers: {
+          'X-Zylos-Component': component,
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+      }, resolve);
+      req.on('error', reject);
+      req.end(body);
+    });
+    const chunks = [];
+    for await (const chunk of res) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
+    if (res.statusCode === 403) {
+      let error;
+      try { error = JSON.parse(bytes.toString()).error; } catch { /* preserve non-JSON refusals */ }
+      if (error?.code === 'COMPONENT_PEER_MISMATCH'
+          && error.message === 'unsafe_node_flags: restart the component (请重启组件)') return null;
+    }
+    return new Response([204, 205, 304].includes(res.statusCode) ? null : bytes, {
+      status: res.statusCode, headers: res.headers,
+    });
+  }
+  return { available, request };
+}
+
 /** A persister writing the key to `config[section].dashboardApiKey`. */
 export function persistKeyToConfigSection(section) {
   return (key) => updateConfig((cfg) => {
@@ -95,6 +136,7 @@ export function createDashboardClient({
   warn,
   dashboardApiKey = '',
   sandboxed = isSandboxed(),
+  dashboardSocket = null,
   fetch = globalThis.fetch,
   now = Date.now,
   execFile = realExecFile,
@@ -108,6 +150,7 @@ export function createDashboardClient({
   configKey = 'metricsReport.dashboardApiKey',
 } = {}) {
   let apiKey = dashboardApiKey;       // may be replaced by an auto-provisioned key
+  const useSocket = () => !sandboxed && dashboardSocket?.available();
   let provisionAttempted = false;     // auto-provision runs at most once per client
   let provisionPromise = null;        // serialize overlapping reads onto one attempt
   let authQuiet = false;              // unrecoverable auth state — warned once, quiet until restart
@@ -255,6 +298,12 @@ export function createDashboardClient({
         ...init, redirect: 'error', ...(body === undefined ? {} : { headers: jsonHeaders }),
       }, { readBody });
     }
+    if (useSocket()) {
+      const response = await dashboardSocket.request(method, pathname, init.body, fetchTimeoutMs);
+      // Only Core's explicit restart instruction permits a temporary retry.
+      if (response) return response;
+      if (authQuiet) return null;
+    }
     const get = (token) => fetchWithTimeout(`http://127.0.0.1:${port}${pathname}`, {
       ...init,
       headers: { ...jsonHeaders, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
@@ -277,5 +326,5 @@ export function createDashboardClient({
     return res;
   }
 
-  return { get: dashboardGet, request: dashboardRequest, isQuiet: () => authQuiet };
+  return { get: dashboardGet, request: dashboardRequest, isQuiet: () => authQuiet && !useSocket() };
 }

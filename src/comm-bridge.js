@@ -95,7 +95,7 @@ import { gatherRecentContext } from './lib/conversation-context.js';
 import { checkForUpdates, notifyUpgradeComplete, resolveAutoUpgradeSchedule } from './lib/auto-upgrade.js';
 import { createMetricsReporter, createMetricsReadinessEvaluator } from './lib/metrics-reporter.js';
 import { createChannelLivenessReporter } from './lib/channel-liveness-reporter.js';
-import { createDashboardClient, persistKeyToConfigSection } from './lib/dashboard-client.js';
+import { createDashboardClient, createDashboardSocket, persistKeyToConfigSection } from './lib/dashboard-client.js';
 import { createGroupLauncher, LAUNCH_TIMEOUT_MS } from './lib/group-launch.js';
 import { readCoreVersion } from './lib/core-version.js';
 import { getDashboardPort } from './lib/dashboard-address.js';
@@ -437,15 +437,19 @@ function conversationEndpointOf(conv, conversationId) {
   return conv ? endpointOfRecord(conv) : endpointOf(lookupConvRecord(conversationId));
 }
 
+// Keep full-access calls in the main service. Only legacy HTTP needs separate keys.
+const dashboardSocket = createDashboardSocket();
+
 // Conversation model at creation (plan conv-model-at-creation v0.4 §5.2): a
 // new session group starts with the model cws-core chose for the conversation.
-// Created on first use; its Dashboard client has its own key (openmax-groups,
+// Created on first use. On older Core it has its own key (openmax-groups,
 // groups.read / groups.control / groups.settings), separate from the read-only
 // metrics key.
 let groupLauncher = null;
 function getGroupLauncher() {
   if (groupLauncher) return groupLauncher;
   const dashboard = createDashboardClient({
+    dashboardSocket,
     log, warn,
     dashboardApiKey: config.groupLaunch?.dashboardApiKey || '',
     keyName: 'openmax-groups',
@@ -2471,6 +2475,7 @@ const TASK_INVENTORY_INITIAL_DELAY_MS = 25_000;
 // share one session token and at most one key auto-provision (two clients
 // would each rotate the same key and revoke each other's).
 const dashboardClient = createDashboardClient({
+  dashboardSocket,
   log, warn,
   dashboardApiKey: config.metricsReport?.dashboardApiKey || '',
 });
