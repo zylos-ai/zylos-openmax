@@ -42,7 +42,7 @@ import {
   handleImOwnerNotice, createDedup, refreshOwnerEndpoint, IM_OWNER_NOTICE_TYPE,
 } from './lib/im-owner-notice.js';
 import { classifySystemEvent, isSenderlessUpdate, routeImOwnerNotice } from './lib/system-event-routing.js';
-import { formatReceiptForModel, receiptFacts, resolveReplyTarget } from './lib/interaction-receipt.js';
+import { formatReceiptForModel, isReceiptRedirect, receiptFacts, resolveReplyTarget } from './lib/interaction-receipt.js';
 import { connectorPreferenceOf } from './lib/connector-preference.js';
 import { skillPreferenceOf, skillPreferenceApplies } from './lib/skill-preference.js';
 import { registerSkillTurn, dropSkillTurn, noteSkillTurnSessionGroup } from './lib/activity/skills-used.js';
@@ -1331,9 +1331,14 @@ function makeOrgMessageHandler(orgConfig, sessionRef, inboxLedger, wsRef, receip
     // activity/skills-used.js). Groups, other kinds and card receipts are not.
     // Registered before the forward, so the log offsets precede the turn.
     // A pick is only rendered for a DM (or DM topic) from a human member.
+    // The conversation <message-context> names with the source message (see
+    // below): the answered one, except for a message that started a topic.
+    const contextConversationId = replyTarget.kind === 'topic' ? msg.conversation_id : replyConvId;
     const skillFacts = {
       endpointType: conversationEndpointOf(replyConv, replyConvId)?.endpointType,
-      redirected: replyTarget.redirected,
+      // A card receipt is not a Web turn; a message answered in the topic it
+      // started is one, in that topic.
+      redirected: isReceiptRedirect(replyTarget),
       senderMember: senderMemberFrom(msg),
       systemSender: isSystemSender(msg),
     };
@@ -1352,10 +1357,14 @@ function makeOrgMessageHandler(orgConfig, sessionRef, inboxLedger, wsRef, receip
       {
         content: displayContent,
         // <message-context> is the server-issued pair other verbs copy verbatim
-        // (channel.connect, issue origins). Pairing the origin conversation with
-        // the receipt's own id would name a message that does not live in it, so
-        // a redirect carries the card's id — the message that pair is about.
+        // (channel.connect, issue origins), and the server checks that the
+        // message lives in the conversation (or links the two as given). So
+        // the pair always names a message in its own conversation: a receipt
+        // redirect carries the card's id with the card's conversation, and a
+        // message that started a topic keeps its own conversation (the root
+        // lives there, not in the topic it is answered in).
         messageId: replyTarget.cardMessageId || msg.id,
+        conversationId: contextConversationId,
         type: isImage ? 'image' : (isFile ? 'file' : 'text'),
         mediaItems,
       },
@@ -1393,7 +1402,7 @@ function makeOrgMessageHandler(orgConfig, sessionRef, inboxLedger, wsRef, receip
       ? activity.registerRun({
         orgId: orgConfig.org_id,
         conversationId: replyTarget.redirected ? replyConvId : msg.conversation_id,
-        contextConversationId: replyConvId,
+        contextConversationId,
         sourceMessageId,
         endpoint,
       })

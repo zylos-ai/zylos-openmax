@@ -84,8 +84,10 @@ export function receiptOrigin(msg) {
 export function startedTopicOf(msg) {
   const fromFrame = oneLine(msg?.topic_conversation_id);
   if (fromFrame) return fromFrame;
-  // The read shape, flat or under `message` (get-message detail envelope).
-  for (const m of [msg, msg?.message]) {
+  // The read shape: under `message` (the get-message detail merged into an
+  // inbound, the only source on a /sync replay). The flat shape is defensive:
+  // no producer sends it today.
+  for (const m of [msg?.message, msg]) {
     if (m?.posted_as_topic === true) {
       const id = oneLine(m.topic?.subconversation_id);
       if (id) return id;
@@ -108,7 +110,7 @@ export function startedTopicOf(msg) {
 export function resolveReplyTarget(msg) {
   const own = msg?.conversation_id;
   const topic = startedTopicOf(msg);
-  if (topic && topic !== own) return { conversationId: topic, redirected: true };
+  if (topic && topic !== own) return { conversationId: topic, redirected: true, kind: 'topic' };
   const origin = isSystemSender(msg) ? receiptOrigin(msg) : null;
   if (!origin?.conversationId) return { conversationId: own, redirected: false };
   return {
@@ -116,6 +118,14 @@ export function resolveReplyTarget(msg) {
     cardMessageId: origin.messageId,
     redirected: origin.conversationId !== own,
   };
+}
+
+/**
+ * Whether a reply target is a receipt redirect (answered in a card's
+ * conversation), as opposed to a message answered in the topic it started.
+ */
+export function isReceiptRedirect(target) {
+  return !!target?.redirected && target.kind !== 'topic';
 }
 
 /** The reply conversation alone, for callers that need nothing else. */
