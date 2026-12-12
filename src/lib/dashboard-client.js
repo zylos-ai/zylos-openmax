@@ -84,7 +84,7 @@ export function createDashboardSocket({
     return fs.statSync(socketPath, { throwIfNoEntry: false }) !== undefined;
   }
 
-  async function request(method, pathname, body, timeout) {
+  async function request(method, pathname, body, timeout, allowPeerFallback = false) {
     const signal = AbortSignal.timeout(timeout);
     const res = await new Promise((resolve, reject) => {
       const req = http.request({
@@ -100,11 +100,10 @@ export function createDashboardSocket({
     const chunks = [];
     for await (const chunk of res) chunks.push(chunk);
     const bytes = Buffer.concat(chunks);
-    if (res.statusCode === 403) {
+    if (allowPeerFallback && res.statusCode === 403) {
       let error;
       try { error = JSON.parse(bytes.toString()).error; } catch { /* preserve non-JSON refusals */ }
-      if (error?.code === 'COMPONENT_PEER_MISMATCH'
-          && /^unsafe_node_flags(?:$|:)/.test(error.message)) return null;
+      if (error?.code === 'COMPONENT_PEER_MISMATCH') return null;
     }
     return new Response([204, 205, 304].includes(res.statusCode) ? null : bytes, {
       status: res.statusCode, headers: res.headers,
@@ -114,6 +113,7 @@ export function createDashboardSocket({
   let groups = false;
   let notified = false;
   let warnedUnsupported = false;
+  let warnedRefreshFailure = false;
   let pending;
   async function refresh() {
     const res = await request('GET', '/api/host/grants', undefined, DASHBOARD_FETCH_TIMEOUT_MS);
@@ -128,6 +128,7 @@ export function createDashboardSocket({
     if (res?.status !== 200) throw new Error('grants unavailable');
     const grants = (await res.json()).dashboardApi;
     if (!Array.isArray(grants)) throw new Error('invalid grants');
+    warnedRefreshFailure = false;
     const full = action => grants.some(g => g?.action === action && g.scope?.channel === '*');
     const read = full('groups.read');
     const control = full('groups.control');
@@ -146,7 +147,10 @@ export function createDashboardSocket({
   function refreshGrants() {
     pending ??= refresh().catch(() => {
       schedules = groups = false;
-      warn('Dashboard grants unavailable');
+      if (!warnedRefreshFailure) {
+        warnedRefreshFailure = true;
+        warn('Dashboard grants unavailable');
+      }
     }).finally(() => { pending = undefined; });
     return pending;
   }
@@ -349,8 +353,8 @@ export function createDashboardClient({
     if (groupRequest) await refreshGrants();
     if (useSocket() && (groupRequest ? dashboardSocket.canLaunchGroups()
       : !scheduleRequest || dashboardSocket.canReadSchedules())) {
-      const response = await dashboardSocket.request(method, pathname, init.body, fetchTimeoutMs);
-      // Only Core's explicit restart instruction permits a temporary retry.
+      const response = await dashboardSocket.request(method, pathname, init.body, fetchTimeoutMs,
+        groupRequest || scheduleRequest);
       if (response) return response;
       if (authQuiet) return null;
     }

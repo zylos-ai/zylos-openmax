@@ -94,24 +94,29 @@ for (const status of [403, 404]) {
 
 test('a failed grants refresh clears both full-access routes', async t => {
   const notices = [];
-  const { client, listen, dashboardSocket } = fixture(n => notices.push(n));
+  const warnings = [];
+  const { client, listen, dashboardSocket } = fixture(n => notices.push(n), m => warnings.push(m));
   let status = 200;
   await listen(t, (req, res) => {
     if (req.url !== '/api/host/grants') return res.end('socket');
     const body = status === 200 ? { dashboardApi: [...groupGrants, schedules] }
-      : { error: { code: 'API_NOT_ALLOWED' } };
+      : { error: { code: 'INVALID_SANDBOX_PROFILE' } };
     res.writeHead(status).end(JSON.stringify(body));
   });
   const fetch = async () => new Response('legacy');
   const metrics = client({ fetch });
   const groups = client({ fetch, keyName: 'openmax-groups' });
-  for (const [responseStatus, expectedRoute] of [[200, 'socket'], [403, 'legacy']]) {
+  for (const [responseStatus, expectedRoute, warningCount] of [
+    [200, 'socket', 0], [403, 'legacy', 1], [403, 'legacy', 1],
+    [200, 'socket', 1], [403, 'legacy', 2],
+  ]) {
     status = responseStatus;
     await metrics.refreshGrants();
     assert.equal(dashboardSocket.canReadSchedules(), status === 200);
     assert.equal(dashboardSocket.canLaunchGroups(), status === 200);
     assert.equal(await (await metrics.get(3470, '/api/schedules')).text(), expectedRoute);
     assert.equal(await (await groups.request(3470, 'POST', '/api/groups/one/actions/start')).text(), expectedRoute);
+    assert.deepEqual(warnings, Array(warningCount).fill('Dashboard grants unavailable'));
   }
   assert.equal(notices.length, 0);
 });
@@ -161,33 +166,67 @@ test('metrics and group writes share a connection without legacy auth', async t 
   assert.equal(connections.size, 1);
 });
 
-test('legacy HTTP on absent socket and explicit restart only, then recover', async t => {
+test('full-access peer mismatches fall back to legacy HTTP until socket access recovers', async t => {
   const { client, listen } = fixture();
   let calls = 0;
   const dashboard = client({ fetch: async () => {
     calls++;
     return new Response('legacy');
   } });
-  const read = () => dashboard.get(3470, '/api/instance');
+  const read = () => dashboard.get(3470, '/api/schedules');
+  const readInstance = () => dashboard.get(3470, '/api/instance');
+  const groups = client({ keyName: 'openmax-groups', fetch: async () => new Response('legacy group') });
   assert.equal(await (await read()).text(), 'legacy');
   const message = 'unsafe_node_flags: restart the component (请重启组件)';
   const errors = [
-    { code: 'API_NOT_ALLOWED', message },
     { code: 'COMPONENT_PEER_MISMATCH', message: 'peer_changed' },
-    { code: 'COMPONENT_PEER_MISMATCH', message: 'unsafe_node_flags: updated restart instruction' },
+    { code: 'COMPONENT_PEER_MISMATCH', message: 'ss_or_socket_unavailable' },
+    { code: 'COMPONENT_PEER_MISMATCH', message },
+    { code: 'COMPONENT_PEER_MISMATCH', message: 'linux_required' },
   ];
   await listen(t, (req, res) => {
+    req.resume();
+    if (req.url === '/api/host/grants') return res.end(JSON.stringify({ dashboardApi: [...groupGrants, schedules] }));
     const error = errors.shift();
     if (error) res.writeHead(403).end(JSON.stringify({ error }));
     else res.end('socket');
   });
-  assert.equal((await read()).status, 403);
-  assert.equal((await read()).status, 403);
+  await dashboard.refreshGrants();
+  assert.equal((await readInstance()).status, 403);
   assert.equal(calls, 1);
   assert.equal(await (await read()).text(), 'legacy');
+  assert.equal(await (await read()).text(), 'legacy');
+  assert.equal(await (await groups.request(3470, 'POST', '/api/groups/one/actions/start')).text(), 'legacy group');
   assert.equal(dashboard.isQuiet(), false);
   assert.equal(await (await read()).text(), 'socket');
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
+});
+
+test('socket authorization refusals return unchanged without a legacy HTTP call', async t => {
+  const { client, listen } = fixture();
+  const denial = { error: { code: 'API_NOT_ALLOWED', message: 'Access denied' } };
+  await listen(t, (req, res) => {
+    req.resume();
+    if (req.url === '/api/host/grants') return res.end(JSON.stringify({ dashboardApi: [...groupGrants, schedules] }));
+    res.writeHead(403).end(JSON.stringify(denial));
+  });
+  let legacyCalls = 0;
+  const fetch = async () => {
+    legacyCalls++;
+    return new Response('legacy');
+  };
+  const metrics = client({ fetch });
+  const groups = client({ fetch, keyName: 'openmax-groups' });
+  await metrics.refreshGrants();
+  for (const response of [
+    await metrics.get(3470, '/api/instance'),
+    await metrics.get(3470, '/api/schedules'),
+    await groups.request(3470, 'POST', '/api/groups/one/actions/start'),
+  ]) {
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), denial);
+  }
+  assert.equal(legacyCalls, 0);
 });
 
 test('socket deadline covers a stalled body without replay', async t => {
