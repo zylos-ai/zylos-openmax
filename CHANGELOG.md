@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- On Core versions with the owner notice script, platform owner notices on the host and in the sandbox go to `alert_target`. With the default or unset target, look in the pinned Dashboard Origin conversation instead of your most recent IM private chat.
+- When Core provides the upgrade request script, Core handles upgrades and result notifications. Enable auto upgrade in the component profile as well as the OpenMax schedule. Older Core versions retain their existing behavior.
+
 ## [2.41.0] - 2026-12-11
 
 ### Summary
