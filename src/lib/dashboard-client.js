@@ -76,6 +76,8 @@ function persistKeyToConfig(key) {
 export function createDashboardSocket({
   socketPath = path.join(zylosDir(), 'sock/dashboard.sock'),
   component = process.env.ZYLOS_COMPONENT || 'openmax',
+  notify = () => {},
+  warn = () => {},
 } = {}) {
   const agent = new http.Agent({ keepAlive: true });
   function available() {
@@ -102,13 +104,45 @@ export function createDashboardSocket({
       let error;
       try { error = JSON.parse(bytes.toString()).error; } catch { /* preserve non-JSON refusals */ }
       if (error?.code === 'COMPONENT_PEER_MISMATCH'
-          && error.message === 'unsafe_node_flags: restart the component (请重启组件)') return null;
+          && /^unsafe_node_flags(?:$|:)/.test(error.message)) return null;
     }
     return new Response([204, 205, 304].includes(res.statusCode) ? null : bytes, {
       status: res.statusCode, headers: res.headers,
     });
   }
-  return { available, request };
+  let schedules = false;
+  let groups = false;
+  let notified = false;
+  let pending;
+  async function refresh() {
+    const res = await request('GET', '/api/host/grants', undefined, DASHBOARD_FETCH_TIMEOUT_MS);
+    if (!res || (!res.ok && res.status !== 404)) throw new Error('grants unavailable');
+    const grants = res.status === 404 ? [] : (await res.json()).dashboardApi;
+    if (!Array.isArray(grants)) throw new Error('invalid grants');
+    const full = action => grants.some(g => g?.action === action && g.scope?.channel === '*');
+    const read = full('groups.read');
+    const control = full('groups.control');
+    const settings = grants.some(g => g?.action === 'groups.settings' && g.scope == null);
+    schedules = full('schedules.read');
+    groups = read && control && settings;
+    if (!notified && !schedules && !read && !control && !settings) {
+      notified = true;
+      void Promise.resolve().then(() => notify({
+        event_id: 'openmax-dashboard-grants-v1',
+        text: '如需通过 Dashboard 上报任务清单和按会话设置模型，请在支持组件完全访问的 Core 中打开 openmax 权限，'
+          + '为 schedules.read、groups.read、groups.control 选择所有频道，并勾选 groups.settings。',
+      })).catch(() => warn('Dashboard grant notice failed'));
+    }
+  }
+  function refreshGrants() {
+    pending ??= refresh().catch(() => {
+      schedules = groups = false;
+      warn('Dashboard grants unavailable');
+    }).finally(() => { pending = undefined; });
+    return pending;
+  }
+  return { available, request, refreshGrants,
+    canReadSchedules: () => schedules, canLaunchGroups: () => groups };
 }
 
 /** A persister writing the key to `config[section].dashboardApiKey`. */
@@ -151,6 +185,9 @@ export function createDashboardClient({
 } = {}) {
   let apiKey = dashboardApiKey;       // may be replaced by an auto-provisioned key
   const useSocket = () => !sandboxed && dashboardSocket?.available();
+  async function refreshGrants() {
+    if (useSocket()) await dashboardSocket.refreshGrants();
+  }
   let provisionAttempted = false;     // auto-provision runs at most once per client
   let provisionPromise = null;        // serialize overlapping reads onto one attempt
   let authQuiet = false;              // unrecoverable auth state — warned once, quiet until restart
@@ -298,7 +335,11 @@ export function createDashboardClient({
         ...init, redirect: 'error', ...(body === undefined ? {} : { headers: jsonHeaders }),
       }, { readBody });
     }
-    if (useSocket()) {
+    const groupRequest = keyName === 'openmax-groups';
+    const scheduleRequest = /^\/api\/schedules(?:[/?]|$)/.test(pathname);
+    if (groupRequest) await refreshGrants();
+    if (useSocket() && (groupRequest ? dashboardSocket.canLaunchGroups()
+      : !scheduleRequest || dashboardSocket.canReadSchedules())) {
       const response = await dashboardSocket.request(method, pathname, init.body, fetchTimeoutMs);
       // Only Core's explicit restart instruction permits a temporary retry.
       if (response) return response;
@@ -326,5 +367,6 @@ export function createDashboardClient({
     return res;
   }
 
-  return { get: dashboardGet, request: dashboardRequest, isQuiet: () => authQuiet && !useSocket() };
+  return { get: dashboardGet, request: dashboardRequest, refreshGrants,
+    isQuiet: () => authQuiet && !useSocket() };
 }

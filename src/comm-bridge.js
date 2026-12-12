@@ -438,7 +438,10 @@ function conversationEndpointOf(conv, conversationId) {
 }
 
 // Keep full-access calls in the main service. Only legacy HTTP needs separate keys.
-const dashboardSocket = createDashboardSocket();
+const dashboardSocket = createDashboardSocket({
+  notify: notice => processImOwnerNotice({ slug: 'openmax' }, notice),
+  warn,
+});
 
 // Conversation model at creation (plan conv-model-at-creation v0.4 §5.2): a
 // new session group starts with the model cws-core chose for the conversation.
@@ -2848,6 +2851,7 @@ if (orgs.length === 0) {
   // cannot lose it (also refreshed on demand when a notice arrives).
   const refreshImOwner = () => refreshOwnerEndpoint().catch(() => {});
   refreshImOwner();
+  void dashboardClient.refreshGrants().catch(() => warn('Dashboard grant check failed'));
   setInterval(refreshImOwner, 5 * 60 * 1000).unref?.();
   // Pre-mint each org's JWT and hydrate the authoritative self display_name
   // in parallel, so member_id write-back AND @-mention name readiness land

@@ -7,9 +7,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDashboardClient, createDashboardSocket } from './dashboard-client.js';
 
-function fixture() {
+function fixture(notify) {
   const socketPath = join(tmpdir(), randomUUID() + '.sock');
-  const dashboardSocket = createDashboardSocket({ socketPath, component: 'openmax' });
+  const dashboardSocket = createDashboardSocket({ socketPath, component: 'openmax', notify });
   const client = (options = {}) => createDashboardClient({
     sandboxed: false, dashboardSocket,
     fetch: assert.fail, execFile: assert.fail, persistKey: assert.fail, ...options,
@@ -26,6 +26,71 @@ function fixture() {
   return { client, listen };
 }
 
+const wildcard = action => ({ action, scope: { channel: '*' } });
+const groupGrants = [wildcard('groups.read'), wildcard('groups.control'), { action: 'groups.settings' }];
+const schedules = wildcard('schedules.read');
+
+for (const [name, grants, scheduleRoute, groupRoute, count] of [
+  ['full', [...groupGrants, schedules], 'socket', 'socket', 0],
+  ['groups only', groupGrants, 'legacy', 'socket', 0],
+  ['missing settings', [schedules, ...groupGrants.slice(0, 2)], 'socket', 'legacy', 0],
+  ['missing read', groupGrants.slice(1), 'legacy', 'legacy', 0],
+  ['missing control', [groupGrants[0], groupGrants[2]], 'legacy', 'legacy', 0],
+  ['channel only', [{ action: 'schedules.read', scope: { channel: 'openmax' } }], 'legacy', 'legacy', 1],
+  ['none', [], 'legacy', 'legacy', 1],
+  ['404', null, 'legacy', 'legacy', 1],
+]) {
+  test('Dashboard routing with ' + name, async t => {
+    const notices = [];
+    const { client, listen } = fixture(n => notices.push(n));
+    let probes = 0;
+    await listen(t, (req, res) => {
+      req.resume();
+      if (req.url !== '/api/host/grants') return res.end('socket');
+      probes++;
+      if (grants === null) return res.writeHead(404).end();
+      res.end(JSON.stringify({ dashboardApi: grants }));
+    });
+    const fetch = async () => new Response('legacy');
+    const metrics = client({ fetch });
+    const groups = client({ fetch, keyName: 'openmax-groups' });
+    await metrics.refreshGrants();
+    assert.equal(probes, 1);
+    assert.equal(await (await metrics.get(3470, '/api/schedules?limit=100')).text(), scheduleRoute);
+    assert.equal(await (await metrics.get(3470, '/api/schedules/1/history')).text(), scheduleRoute);
+    assert.equal(await (await metrics.get(3470, '/api/instance')).text(), 'socket');
+    for (const [method, suffix] of [['GET', ''], ['POST', '/actions/start'], ['PUT', '/config']]) {
+      const result = await groups.request(3470, method, '/api/groups/openmax%3Aone' + suffix);
+      assert.equal(await result.text(), groupRoute);
+    }
+    assert.equal(notices.length, count);
+    if (count) for (const g of [...groupGrants, schedules]) assert.ok(notices[0].text.includes(g.action));
+  });
+}
+
+test('refreshing grants changes the schedule route on the same client', async t => {
+  const { client, listen } = fixture();
+  let grants = [schedules];
+  await listen(t, (req, res) => res.end(req.url === '/api/host/grants'
+    ? JSON.stringify({ dashboardApi: grants }) : 'socket'));
+  const dashboard = client({
+    dashboardApiKey: 'fixture',
+    fetch: async (url, opts) => {
+      if (url.endsWith('/api/auth/token')) {
+        assert.equal(opts.headers.Authorization, 'Bearer fixture');
+        return Response.json({ token: 'fixture-session', ttl_seconds: 60 });
+      }
+      assert.equal(opts.headers.Authorization, 'Bearer fixture-session');
+      return new Response('legacy');
+    },
+  });
+  for (const expected of ['socket', 'legacy', 'socket']) {
+    await dashboard.refreshGrants();
+    assert.equal(await (await dashboard.get(3470, '/api/schedules')).text(), expected);
+    grants = grants.length ? [] : [schedules];
+  }
+});
+
 test('metrics and group writes share a connection without legacy auth', async t => {
   const { client, listen } = fixture();
   const connections = new Set();
@@ -33,6 +98,7 @@ test('metrics and group writes share a connection without legacy auth', async t 
     connections.add(req.socket);
     assert.equal(req.headers['x-zylos-component'], 'openmax');
     assert.equal(req.headers.authorization, undefined);
+    if (req.url === '/api/host/grants') return res.end(JSON.stringify({ dashboardApi: groupGrants }));
     let body = '';
     for await (const chunk of req) body += chunk;
     res.end(JSON.stringify([req.method, req.url, body]));
@@ -60,7 +126,7 @@ test('legacy HTTP on absent socket and explicit restart only, then recover', asy
   const errors = [
     { code: 'API_NOT_ALLOWED', message },
     { code: 'COMPONENT_PEER_MISMATCH', message: 'peer_changed' },
-    { code: 'COMPONENT_PEER_MISMATCH', message },
+    { code: 'COMPONENT_PEER_MISMATCH', message: 'unsafe_node_flags: updated restart instruction' },
   ];
   await listen(t, (req, res) => {
     const error = errors.shift();
