@@ -29,6 +29,16 @@ function fixture(notify, warn) {
 const wildcard = action => ({ action, scope: { channel: '*' } });
 const groupGrants = [wildcard('groups.read'), wildcard('groups.control'), { action: 'groups.settings' }];
 const schedules = wildcard('schedules.read');
+const storedKey = 'fixture-key';
+
+function legacyFetch(url, opts) {
+  if (url.endsWith('/api/auth/token')) {
+    assert.equal(opts.headers.Authorization, `Bearer ${storedKey}`);
+    return Response.json({ token: 'fixture-session', ttl_seconds: 60 });
+  }
+  assert.equal(opts.headers.Authorization, 'Bearer fixture-session');
+  return new Response('legacy');
+}
 
 for (const [name, grants, scheduleRoute, groupRoute, count] of [
   ['full', [...groupGrants, schedules], 'socket', 'socket', 0],
@@ -49,9 +59,8 @@ for (const [name, grants, scheduleRoute, groupRoute, count] of [
       probes++;
       res.end(JSON.stringify({ dashboardApi: grants }));
     });
-    const fetch = async () => new Response('legacy');
-    const metrics = client({ fetch });
-    const groups = client({ fetch, keyName: 'openmax-groups' });
+    const metrics = client({ dashboardApiKey: storedKey, fetch: legacyFetch });
+    const groups = client({ dashboardApiKey: storedKey, fetch: legacyFetch, keyName: 'openmax-groups' });
     await metrics.refreshGrants();
     assert.equal(probes, 1);
     assert.equal(await (await metrics.get(3470, '/api/schedules?limit=100')).text(), scheduleRoute);
@@ -77,9 +86,8 @@ for (const status of [403, 404]) {
       if (supportsGrants) return res.end(JSON.stringify({ dashboardApi: [] }));
       res.writeHead(status).end(status === 403 ? JSON.stringify({ error: { code: 'API_NOT_REGISTERED' } }) : '');
     });
-    const fetch = async () => new Response('legacy');
-    const metrics = client({ fetch });
-    const groups = client({ fetch, keyName: 'openmax-groups' });
+    const metrics = client({ dashboardApiKey: storedKey, fetch: legacyFetch });
+    const groups = client({ dashboardApiKey: storedKey, fetch: legacyFetch, keyName: 'openmax-groups' });
     await metrics.refreshGrants();
     assert.equal(await (await metrics.get(3470, '/api/schedules')).text(), 'legacy');
     assert.equal(await (await groups.request(3470, 'POST', '/api/groups/one/actions/start')).text(), 'legacy');
@@ -103,9 +111,8 @@ test('a failed grants refresh clears both full-access routes', async t => {
       : { error: { code: 'INVALID_SANDBOX_PROFILE' } };
     res.writeHead(status).end(JSON.stringify(body));
   });
-  const fetch = async () => new Response('legacy');
-  const metrics = client({ fetch });
-  const groups = client({ fetch, keyName: 'openmax-groups' });
+  const metrics = client({ dashboardApiKey: storedKey, fetch: legacyFetch });
+  const groups = client({ dashboardApiKey: storedKey, fetch: legacyFetch, keyName: 'openmax-groups' });
   for (const [responseStatus, expectedRoute, warningCount] of [
     [200, 'socket', 0], [403, 'legacy', 1], [403, 'legacy', 1],
     [200, 'socket', 1], [403, 'legacy', 2],
@@ -169,13 +176,13 @@ test('metrics and group writes share a connection without legacy auth', async t 
 test('full-access peer mismatches fall back to legacy HTTP until socket access recovers', async t => {
   const { client, listen } = fixture();
   let calls = 0;
-  const dashboard = client({ fetch: async () => {
-    calls++;
-    return new Response('legacy');
+  const dashboard = client({ dashboardApiKey: storedKey, fetch: async (url, opts) => {
+    if (!url.endsWith('/api/auth/token')) calls++;
+    return legacyFetch(url, opts);
   } });
   const read = () => dashboard.get(3470, '/api/schedules');
   const readInstance = () => dashboard.get(3470, '/api/instance');
-  const groups = client({ keyName: 'openmax-groups', fetch: async () => new Response('legacy group') });
+  const groups = client({ dashboardApiKey: storedKey, keyName: 'openmax-groups', fetch: legacyFetch });
   assert.equal(await (await read()).text(), 'legacy');
   const message = 'unsafe_node_flags: restart the component (请重启组件)';
   const errors = [
@@ -196,7 +203,7 @@ test('full-access peer mismatches fall back to legacy HTTP until socket access r
   assert.equal(calls, 1);
   assert.equal(await (await read()).text(), 'legacy');
   assert.equal(await (await read()).text(), 'legacy');
-  assert.equal(await (await groups.request(3470, 'POST', '/api/groups/one/actions/start')).text(), 'legacy group');
+  assert.equal(await (await groups.request(3470, 'POST', '/api/groups/one/actions/start')).text(), 'legacy');
   assert.equal(dashboard.isQuiet(), false);
   assert.equal(await (await read()).text(), 'socket');
   assert.equal(calls, 3);
@@ -245,4 +252,63 @@ test('socket reads recover after legacy authentication goes quiet', async t => {
   await listen(t, (req, res) => res.end('socket'));
   assert.equal(dashboard.isQuiet(), false);
   assert.equal(await (await read()).text(), 'socket');
+});
+
+for (const dashboardApiKey of ['', storedKey]) {
+  test(`a host socket disables legacy key provisioning with ${dashboardApiKey ? 'a rejected' : 'no'} key`, async t => {
+    const { client, listen } = fixture();
+    let grants = [];
+    await listen(t, (req, res) => res.end(req.url === '/api/host/grants'
+      ? JSON.stringify({ dashboardApi: grants }) : 'socket'));
+    const cliCalls = [];
+    const httpCalls = [];
+    const warnings = [];
+    const dashboard = client({
+      dashboardApiKey,
+      fileExists: () => true,
+      execFile: async (_file, args) => {
+        cliCalls.push(args[1]);
+        throw new Error('API key already exists');
+      },
+      fetch: async (url, opts) => {
+        httpCalls.push([new URL(url).pathname, opts.headers.Authorization]);
+        return new Response(null, { status: 401 });
+      },
+      warn: message => warnings.push(message),
+    });
+    await dashboard.refreshGrants();
+    assert.equal(await dashboard.get(3470, '/api/schedules'), null);
+    assert.equal(await dashboard.get(3470, '/api/schedules'), null);
+    assert.deepEqual(cliCalls, []);
+    assert.deepEqual(httpCalls, dashboardApiKey ? [['/api/auth/token', `Bearer ${storedKey}`]] : []);
+    assert.equal(warnings.length, 1);
+    grants = [schedules];
+    await dashboard.refreshGrants();
+    assert.equal(await (await dashboard.get(3470, '/api/schedules')).text(), 'socket');
+  });
+}
+
+test('the legacy client still provisions a key with no host socket', async () => {
+  const { client } = fixture();
+  const cliCalls = [];
+  const persisted = [];
+  const dashboard = client({
+    fileExists: () => true,
+    execFile: async (_file, args) => {
+      cliCalls.push(args.slice(1));
+      return { stdout: 'Key: zylos_ak_fixture' };
+    },
+    persistKey: key => persisted.push(key),
+    fetch: async (url, opts) => {
+      if (url.endsWith('/api/auth/token')) {
+        assert.equal(opts.headers.Authorization, 'Bearer zylos_ak_fixture');
+        return Response.json({ token: 'fixture-session', ttl_seconds: 60 });
+      }
+      return opts.headers.Authorization === 'Bearer fixture-session'
+        ? new Response('legacy') : new Response(null, { status: 401 });
+    },
+  });
+  assert.equal(await (await dashboard.get(3470, '/api/schedules')).text(), 'legacy');
+  assert.deepEqual(cliCalls, [['generate', 'openmax-metrics', 'read']]);
+  assert.deepEqual(persisted, ['zylos_ak_fixture']);
 });
