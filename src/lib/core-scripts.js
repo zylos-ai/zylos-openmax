@@ -40,8 +40,16 @@ export async function requestCoreUpgrade(file) {
   const { error, stdout } = await run(file);
   try {
     const result = JSON.parse(stdout);
-    if (!error && result?.ok === true) return 'accepted';
-    if (result?.ok === false && result.code === 'AUTO_UPGRADE_DISABLED') return 'disabled';
-  } catch { /* Never log script output. */ }
-  return 'failed';
+    if (!error && result?.ok === true) {
+      const opId = typeof result.opId === 'string' && /^[A-Za-z0-9-]{1,128}$/.test(result.opId)
+        ? result.opId : undefined;
+      return { status: 'accepted', opId };
+    }
+    if (result?.ok === false) {
+      const code = typeof result.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(result.code)
+        ? result.code : undefined;
+      return { status: code === 'AUTO_UPGRADE_DISABLED' ? 'disabled' : 'failed', code };
+    }
+  } catch { /* Ignore malformed receipts. */ }
+  return { status: 'failed' };
 }

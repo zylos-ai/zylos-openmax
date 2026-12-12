@@ -826,12 +826,14 @@ export async function checkForUpdates(enabledOrgConfigs, postForOrgFn, apiPathFn
         return;
       }
       if (script) {
-        const result = await requestCoreUpgrade(script);
-        if (result === 'accepted') {
+        const { status, opId, code } = await requestCoreUpgrade(script);
+        const detail = opId ? ` (opId: ${opId})` : code ? ` (${code})` : '';
+        const logRequest = status === 'failed' && code !== 'UPGRADE_IN_PROGRESS' ? warn : log;
+        logRequest(`v${latest.tag}: Core upgrade request ${status}${detail}`);
+        if (status === 'accepted') {
           fs.mkdirSync(runtimeDir, { recursive: true });
           fs.writeFileSync(notifiedVersionPath, latest.tag);
         }
-        (result === 'failed' ? warn : log)(`v${latest.tag}: Core upgrade request ${result}`);
         return;
       }
       const { status } = await postHost('/component/upgrade-request', {});

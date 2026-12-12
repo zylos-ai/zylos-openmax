@@ -86,3 +86,64 @@ test('Core upgrade bypasses legacy marker DMs and records only accepted requests
   }
   assert.equal(legacy, 0);
 });
+
+test('accepted Core upgrade logs only a valid operation ID', async t => {
+  const log = t.mock.method(console, 'log', () => {});
+  const warn = t.mock.method(console, 'warn', () => {});
+  for (const [index, opId] of ['upgrade-test-123', 'bad-id\n', 'x'.repeat(129), 123, undefined].entries()) {
+    const runtimeDir = path.join(runtime, `diagnostics-accepted-${index}`);
+    const output = { ok: true, opId, name: 'private-name', phase: 'private-phase' };
+    fs.writeFileSync(upgrade, `
+      console.log(${JSON.stringify(JSON.stringify(output))});
+      console.error('private-stderr');
+    `);
+    log.mock.resetCalls();
+    await checkForUpdates([], null, null, {
+      sandboxed: true, runtimeDir,
+      fetchFn: async () => ({ ok: true, json: async () => ({ tag_name: 'v999.0.0' }) }),
+    });
+    assert.equal(fs.readFileSync(path.join(runtimeDir, 'upgrade-notified-version'), 'utf8'), '999.0.0');
+    const suffix = index === 0 ? ' (opId: upgrade-test-123)' : '';
+    assert.deepEqual(log.mock.calls.at(-1)?.arguments, [
+      '[auto-upgrade]', `v999.0.0: Core upgrade request accepted${suffix}`,
+    ]);
+    assert.doesNotMatch(JSON.stringify(log.mock.calls.map(call => call.arguments)), /private-|bad-id/);
+  }
+  assert.equal(warn.mock.callCount(), 0);
+});
+
+test('Core upgrade rejection logs valid codes and treats an active upgrade as informational', async t => {
+  const log = t.mock.method(console, 'log', () => {});
+  const warn = t.mock.method(console, 'warn', () => {});
+  const runtimeDir = path.join(runtime, 'diagnostics-rejected');
+  const cases = [
+    ['UPGRADE_IN_PROGRESS', 'log', 'failed (UPGRADE_IN_PROGRESS)'],
+    ['AUTO_UPGRADE_DISABLED', 'log', 'disabled (AUTO_UPGRADE_DISABLED)'],
+    ['COMPONENT_IDENTITY_INVALID', 'warn', 'failed (COMPONENT_IDENTITY_INVALID)'],
+    ['FUTURE_ERROR_2', 'warn', 'failed (FUTURE_ERROR_2)'],
+    ['BAD_CODE\n', 'warn', 'failed'],
+    ['X'.repeat(65), 'warn', 'failed'],
+    [123, 'warn', 'failed'],
+    [undefined, 'warn', 'failed'],
+  ];
+  for (const [code, level, message] of cases) {
+    const output = { ok: false, code, detail: 'private-detail' };
+    fs.writeFileSync(upgrade, `
+      console.log(${JSON.stringify(JSON.stringify(output))});
+      console.error('private-stderr');
+      process.exitCode = 1;
+    `);
+    log.mock.resetCalls();
+    warn.mock.resetCalls();
+    await checkForUpdates([], null, null, {
+      sandboxed: true, runtimeDir,
+      fetchFn: async () => ({ ok: true, json: async () => ({ tag_name: 'v999.0.0' }) }),
+    });
+    const requestLogs = [log, warn].flatMap(mock => mock.mock.calls
+      .map(call => call.arguments[1])
+      .filter(line => line.includes('Core upgrade request'))
+      .map(line => [mock === log ? 'log' : 'warn', line]));
+    assert.deepEqual(requestLogs, [[level, `v999.0.0: Core upgrade request ${message}`]]);
+    assert.equal(fs.existsSync(path.join(runtimeDir, 'upgrade-notified-version')), false);
+  }
+});
