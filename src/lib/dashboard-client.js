@@ -9,7 +9,7 @@
  * attaches it to its Dashboard reads. A 401 from a read triggers one
  * re-exchange + one retry.
  *
- * Key auto-provisioning on Core without a host socket: when the client
+ * Legacy HTTP key auto-provisioning: when the client
  * has no working key — none configured and the dashboard demands auth
  * (a read answers 401), or the exchange itself returns 401 (invalid key) — it
  * self-provisions via the dashboard's local CLI
@@ -18,7 +18,7 @@
  * the `Key: zylos_ak_...` line from stdout, persists it into config.json
  * `metricsReport.dashboardApiKey` (via updateConfig, so the in-memory config
  * stays coherent), and proceeds with the normal exchange in the same read.
- * With a host socket, legacy HTTP requires an existing key.
+ * Core decides whether the component may provision a key.
  * A manually configured key is always tried first. Auto-provision runs at
  * most ONCE per client (success or fail — no rotate-loops); if the CLI is
  * missing/fails/unparseable, or a provisioned key is still rejected, the
@@ -272,14 +272,6 @@ export function createDashboardClient({
   // silences the client until restart. Returns true when a fresh key was
   // provisioned and persisted.
   async function ensureProvisionedKey() {
-    if (useSocket()) {
-      if (!authQuiet) {
-        authQuiet = true;
-        const reason = apiKey ? 'rejected (401)' : 'missing';
-        warn(`dashboard api key "${keyName}" ${reason} — ${purpose} unavailable over legacy HTTP until restart`);
-      }
-      return false;
-    }
     if (provisionPromise) return provisionPromise;
     if (provisionAttempted) {
       authQuiet = true;
@@ -373,7 +365,7 @@ export function createDashboardClient({
       headers: { ...jsonHeaders, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     }, { readBody });
     let token = null;
-    if (apiKey || useSocket()) {
+    if (apiKey) {
       token = await getToken(port);
       if (!token) return null;
     }

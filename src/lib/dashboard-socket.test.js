@@ -29,7 +29,7 @@ function fixture(notify, warn) {
 const wildcard = action => ({ action, scope: { channel: '*' } });
 const groupGrants = [wildcard('groups.read'), wildcard('groups.control'), { action: 'groups.settings' }];
 const schedules = wildcard('schedules.read');
-const storedKey = 'fixture-key';
+const storedKey = 'zylos_ak_fixture';
 
 function legacyFetch(url, opts) {
   if (url.endsWith('/api/auth/token')) {
@@ -254,37 +254,60 @@ test('socket reads recover after legacy authentication goes quiet', async t => {
   assert.equal(await (await read()).text(), 'socket');
 });
 
-for (const dashboardApiKey of ['', storedKey]) {
-  test(`a host socket disables legacy key provisioning with ${dashboardApiKey ? 'a rejected' : 'no'} key`, async t => {
+for (const cliAllowsProvisioning of [true, false]) {
+  const outcome = cliAllowsProvisioning ? 'provisions a legacy key' : 'quiets legacy auth when provisioning fails';
+  test(`a host socket peer mismatch ${outcome}`, async t => {
     const { client, listen } = fixture();
-    let grants = [];
-    await listen(t, (req, res) => res.end(req.url === '/api/host/grants'
-      ? JSON.stringify({ dashboardApi: grants }) : 'socket'));
+    let peerMatches = false;
+    await listen(t, (req, res) => {
+      if (req.url === '/api/host/grants') return res.end(JSON.stringify({ dashboardApi: [schedules] }));
+      if (peerMatches) return res.end('socket');
+      res.writeHead(403).end(JSON.stringify({
+        error: { code: 'COMPONENT_PEER_MISMATCH', message: cliAllowsProvisioning ? 'linux_required' : 'peer_changed' },
+      }));
+    });
     const cliCalls = [];
     const httpCalls = [];
+    const persisted = [];
     const warnings = [];
     const dashboard = client({
-      dashboardApiKey,
       fileExists: () => true,
       execFile: async (_file, args) => {
-        cliCalls.push(args[1]);
-        throw new Error('API key already exists');
+        cliCalls.push(args.slice(1));
+        if (!cliAllowsProvisioning) throw Object.assign(new Error('component API key creation denied'), { code: 1 });
+        return { stdout: `Key: ${storedKey}` };
       },
       fetch: async (url, opts) => {
         httpCalls.push([new URL(url).pathname, opts.headers.Authorization]);
-        return new Response(null, { status: 401 });
+        if (!opts.headers.Authorization) return new Response(null, { status: 401 });
+        return legacyFetch(url, opts);
       },
+      persistKey: key => persisted.push(key),
       warn: message => warnings.push(message),
     });
     await dashboard.refreshGrants();
-    assert.equal(await dashboard.get(3470, '/api/schedules'), null);
-    assert.equal(await dashboard.get(3470, '/api/schedules'), null);
-    assert.deepEqual(cliCalls, []);
-    assert.deepEqual(httpCalls, dashboardApiKey ? [['/api/auth/token', `Bearer ${storedKey}`]] : []);
-    assert.equal(warnings.length, 1);
-    grants = [schedules];
-    await dashboard.refreshGrants();
+    const first = await dashboard.get(3470, '/api/schedules');
+    const second = await dashboard.get(3470, '/api/schedules');
+    assert.deepEqual(cliCalls, [['generate', 'openmax-metrics', 'read']]);
+    if (cliAllowsProvisioning) {
+      assert.equal(await first.text(), 'legacy');
+      assert.equal(await second.text(), 'legacy');
+      assert.deepEqual(httpCalls, [['/api/schedules', undefined], ['/api/auth/token', `Bearer ${storedKey}`],
+        ['/api/schedules', 'Bearer fixture-session'], ['/api/schedules', 'Bearer fixture-session']]);
+      assert.deepEqual(persisted, [storedKey]);
+      assert.deepEqual(warnings, []);
+    } else {
+      assert.equal(first, null);
+      assert.equal(second, null);
+      assert.deepEqual(httpCalls, [['/api/schedules', undefined]]);
+      assert.deepEqual(persisted, []);
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0], /auto-provision failed/);
+    }
+    const legacyCallCount = httpCalls.length;
+    peerMatches = true;
     assert.equal(await (await dashboard.get(3470, '/api/schedules')).text(), 'socket');
+    assert.equal(httpCalls.length, legacyCallCount);
   });
 }
 
