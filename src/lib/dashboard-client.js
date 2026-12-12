@@ -113,11 +113,20 @@ export function createDashboardSocket({
   let schedules = false;
   let groups = false;
   let notified = false;
+  let warnedUnsupported = false;
   let pending;
   async function refresh() {
     const res = await request('GET', '/api/host/grants', undefined, DASHBOARD_FETCH_TIMEOUT_MS);
-    if (!res || (!res.ok && res.status !== 404)) throw new Error('grants unavailable');
-    const grants = res.status === 404 ? [] : (await res.json()).dashboardApi;
+    if (res?.status === 404 || (res?.status === 403 && (await res.json()).error?.code === 'API_NOT_REGISTERED')) {
+      schedules = groups = false;
+      if (!warnedUnsupported) {
+        warnedUnsupported = true;
+        warn('Dashboard grants endpoint is unavailable on this Core');
+      }
+      return;
+    }
+    if (res?.status !== 200) throw new Error('grants unavailable');
+    const grants = (await res.json()).dashboardApi;
     if (!Array.isArray(grants)) throw new Error('invalid grants');
     const full = action => grants.some(g => g?.action === action && g.scope?.channel === '*');
     const read = full('groups.read');

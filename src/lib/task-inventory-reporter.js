@@ -203,7 +203,7 @@ export function createTaskInventoryCollector({
   // (scheduler-db-read.js) — core 0.9.x, whose Dashboard has no
   // /api/schedules, always lands here.
   async function readSchedulerFromDb(nowMs, dashboardError) {
-    if (sandboxed || (compareCoreVersions(coreVersion(), '1.1.0') ?? -1) >= 0) {
+    if (sandboxed || (compareCoreVersions(coreVersion(), '1.1.0-0') ?? -1) >= 0) {
       warnOnce(scheduler, `task inventory: scheduler tasks unavailable (Dashboard: ${dashboardError})`);
       return 'failed';
     }

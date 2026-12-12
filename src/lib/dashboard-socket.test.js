@@ -7,12 +7,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDashboardClient, createDashboardSocket } from './dashboard-client.js';
 
-function fixture(notify) {
+function fixture(notify, warn) {
   const socketPath = join(tmpdir(), randomUUID() + '.sock');
-  const dashboardSocket = createDashboardSocket({ socketPath, component: 'openmax', notify });
+  const dashboardSocket = createDashboardSocket({ socketPath, component: 'openmax', notify, warn });
   const client = (options = {}) => createDashboardClient({
     sandboxed: false, dashboardSocket,
-    fetch: assert.fail, execFile: assert.fail, persistKey: assert.fail, ...options,
+    fetch: assert.fail, execFile: assert.fail, persistKey: assert.fail, warn: () => {}, ...options,
   });
   async function listen(t, handler) {
     const server = http.createServer(handler);
@@ -23,7 +23,7 @@ function fixture(notify) {
       server.closeAllConnections();
     });
   }
-  return { client, listen };
+  return { client, listen, dashboardSocket };
 }
 
 const wildcard = action => ({ action, scope: { channel: '*' } });
@@ -38,7 +38,6 @@ for (const [name, grants, scheduleRoute, groupRoute, count] of [
   ['missing control', [groupGrants[0], groupGrants[2]], 'legacy', 'legacy', 0],
   ['channel only', [{ action: 'schedules.read', scope: { channel: 'openmax' } }], 'legacy', 'legacy', 1],
   ['none', [], 'legacy', 'legacy', 1],
-  ['404', null, 'legacy', 'legacy', 1],
 ]) {
   test('Dashboard routing with ' + name, async t => {
     const notices = [];
@@ -48,7 +47,6 @@ for (const [name, grants, scheduleRoute, groupRoute, count] of [
       req.resume();
       if (req.url !== '/api/host/grants') return res.end('socket');
       probes++;
-      if (grants === null) return res.writeHead(404).end();
       res.end(JSON.stringify({ dashboardApi: grants }));
     });
     const fetch = async () => new Response('legacy');
@@ -67,6 +65,56 @@ for (const [name, grants, scheduleRoute, groupRoute, count] of [
     if (count) for (const g of [...groupGrants, schedules]) assert.ok(notices[0].text.includes(g.action));
   });
 }
+
+for (const status of [403, 404]) {
+  test(`unsupported grants endpoint (${status}) warns once and defers the owner notice`, async t => {
+    const notices = [];
+    const warnings = [];
+    const { client, listen } = fixture(n => notices.push(n), m => warnings.push(m));
+    let supportsGrants = false;
+    await listen(t, (req, res) => {
+      if (req.url !== '/api/host/grants') return res.end('socket');
+      if (supportsGrants) return res.end(JSON.stringify({ dashboardApi: [] }));
+      res.writeHead(status).end(status === 403 ? JSON.stringify({ error: { code: 'API_NOT_REGISTERED' } }) : '');
+    });
+    const fetch = async () => new Response('legacy');
+    const metrics = client({ fetch });
+    const groups = client({ fetch, keyName: 'openmax-groups' });
+    await metrics.refreshGrants();
+    assert.equal(await (await metrics.get(3470, '/api/schedules')).text(), 'legacy');
+    assert.equal(await (await groups.request(3470, 'POST', '/api/groups/one/actions/start')).text(), 'legacy');
+    assert.deepEqual(warnings, ['Dashboard grants endpoint is unavailable on this Core']);
+    assert.equal(notices.length, 0);
+    supportsGrants = true;
+    await metrics.refreshGrants();
+    await metrics.refreshGrants();
+    assert.equal(notices.length, 1);
+  });
+}
+
+test('a failed grants refresh clears both full-access routes', async t => {
+  const notices = [];
+  const { client, listen, dashboardSocket } = fixture(n => notices.push(n));
+  let status = 200;
+  await listen(t, (req, res) => {
+    if (req.url !== '/api/host/grants') return res.end('socket');
+    const body = status === 200 ? { dashboardApi: [...groupGrants, schedules] }
+      : { error: { code: 'API_NOT_ALLOWED' } };
+    res.writeHead(status).end(JSON.stringify(body));
+  });
+  const fetch = async () => new Response('legacy');
+  const metrics = client({ fetch });
+  const groups = client({ fetch, keyName: 'openmax-groups' });
+  for (const [responseStatus, expectedRoute] of [[200, 'socket'], [403, 'legacy']]) {
+    status = responseStatus;
+    await metrics.refreshGrants();
+    assert.equal(dashboardSocket.canReadSchedules(), status === 200);
+    assert.equal(dashboardSocket.canLaunchGroups(), status === 200);
+    assert.equal(await (await metrics.get(3470, '/api/schedules')).text(), expectedRoute);
+    assert.equal(await (await groups.request(3470, 'POST', '/api/groups/one/actions/start')).text(), expectedRoute);
+  }
+  assert.equal(notices.length, 0);
+});
 
 test('refreshing grants changes the schedule route on the same client', async t => {
   const { client, listen } = fixture();
@@ -147,4 +195,15 @@ test('socket deadline covers a stalled body without replay', async t => {
   await listen(t, (req, res) => res.write('{'));
   await assert.rejects(client({ fetchTimeoutMs: 100 }).get(3470, '/api/instance'),
     /abort/i);
+});
+
+test('socket reads recover after legacy authentication goes quiet', async t => {
+  const { client, listen } = fixture();
+  const dashboard = client({ fetch: async () => new Response(null, { status: 401 }), fileExists: () => false });
+  const read = () => dashboard.get(3470, '/api/instance');
+  assert.equal(await read(), null);
+  assert.equal(dashboard.isQuiet(), true);
+  await listen(t, (req, res) => res.end('socket'));
+  assert.equal(dashboard.isQuiet(), false);
+  assert.equal(await (await read()).text(), 'socket');
 });

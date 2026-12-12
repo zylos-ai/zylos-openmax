@@ -58,7 +58,7 @@ function fakeDashboard(state) {
 const listBody = (items, over = {}) => ({ items, nextCursor: null, total: items.length, available: true, tz: 'Asia/Singapore', ...over });
 
 test('only older Core may read scheduler DB after Dashboard failure', async () => {
-  for (const version of ['1.0.5', '1.1.0', '1.2.0']) {
+  for (const version of ['1.0.5', '1.1.0-beta.1', '1.1.0', '1.2.0']) {
     const h = collectorWith({ quiet: true }, { coreVersion: () => version });
     const body = await h.collector.collect();
     assert.equal(body.sources[0].state, 'failed');
