@@ -29,6 +29,37 @@ test('absent scripts retain host DM delivery and sandbox rejection', async () =>
   assert.equal(sent, 1);
 });
 
+test('an inaccessible Core script directory never triggers the legacy host upgrader', {
+  skip: process.getuid?.() === 0 && 'root can traverse a mode-000 directory',
+}, async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const pm2 = path.join(home, 'pm2');
+  const pm2Calls = pm2 + '.calls';
+  fs.writeFileSync(pm2, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$0.calls"\nprintf "[]\\n"\n', { mode: 0o700 });
+  const originalPath = process.env.PATH;
+  const originalMode = fs.statSync(scripts).mode & 0o777;
+  t.after(() => {
+    fs.chmodSync(scripts, originalMode);
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+  });
+  fs.writeFileSync(upgrade, '');
+  fs.chmodSync(scripts, 0o000);
+  process.env.PATH = home;
+  assert.throws(() => fs.lstatSync(upgrade), { code: 'EACCES' });
+
+  const discovered = coreScript('upgrade-request.js');
+  await checkForUpdates([], null, null, {
+    sandboxed: false, runtimeDir: runtime,
+    fetchFn: async () => ({ ok: true, json: async () => ({ tag_name: 'v999.0.0' }) }),
+  });
+  assert.equal(fs.existsSync(pm2Calls), false, 'legacy PM2 was invoked');
+  assert.equal(discovered, upgrade);
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ['[auto-upgrade]', 'v999.0.0: Core upgrade request failed'],
+  ]);
+});
+
 test('Core owns notices including refresh, identity rejection and delivery failures', async () => {
   let legacy = 0;
   const count = () => { legacy++; return []; };
