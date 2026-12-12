@@ -1,14 +1,9 @@
+import { home } from './helpers/isolated-core-home.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
-// node --test runs this file in its own process.
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'openmax-core-'));
-process.env.HOME = home;
-process.env.ZYLOS_DIR = path.join(home, 'zylos');
-process.env.ZYLOS_DATA_DIR = path.join(process.env.ZYLOS_DIR, 'components/openmax');
 const scripts = path.join(process.env.ZYLOS_DIR, '.claude/skills/comm-bridge/scripts');
 const runtime = path.join(process.env.ZYLOS_DATA_DIR, 'runtime');
 fs.mkdirSync(scripts, { recursive: true });
@@ -47,7 +42,7 @@ test('Core owns notices including refresh, identity rejection and delivery failu
     assert.equal(await refreshOwnerEndpoint({ sandboxed, readRows: count }), null);
     assert.equal(await send(input), 'sent');
     assert.equal(await send(input + 'x'), 'invalid');
-    assert.equal(await send('x\\0y'.replace('\\0', '\0')), 'invalid');
+    assert.equal(await send('x\0y'), 'invalid');
     for (const [code, expected] of Object.entries({
       COMPONENT_IDENTITY_REQUIRED: 'forbidden', COMPONENT_IDENTITY_INVALID: 'forbidden',
       INVALID_ARGS: 'invalid', OWNER_NOTICE_SEND_FAILED: 'failed',
