@@ -500,8 +500,7 @@ function warnDeprecatedSend(verb) {
 
 // comm.send posts its content as written: a `[STRUCTURED]` / `[CARD]` /
 // `[MEDIA:…]` / `[MENTIONS]` tag means something only on c4-send, so here it
-// would go out as raw text that mentions nobody and shows the JSON (seen
-// 12-14: `comm.send` with content "[STRUCTURED]{…mentions…}"). Refused,
+// would go out as raw text that mentions nobody and shows the JSON. Refused,
 // nothing sent.
 const C4_TAG_RE = /^\s*(\[(?:STRUCTURED|CARD|MENTIONS)\]|\[MEDIA:)/;
 function refuseC4Tag(content) {

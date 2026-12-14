@@ -91,7 +91,7 @@ test('T10: the four send verbs still send, with exactly one deprecation line on 
   }
 });
 
-test('comm.send refuses content starting with a c4-send tag (12-14 seq 1408 / 1423): exit 1, nothing posted', async () => {
+test('comm.send refuses content starting with a c4-send tag: exit 1, nothing posted', async () => {
   const structured = '[STRUCTURED]{"content":{"text":"@nova-noah 收到"},"mentions":["019f65b1-8705-7cef-83e7-0aaf322a5e77"]}';
   for (const content of [structured, { text: structured }, ' [CARD]{"title":"x"}', '[MEDIA:file]/tmp/a.txt', '[MENTIONS]["m-1"]']) {
     // eslint-disable-next-line no-await-in-loop

@@ -64,6 +64,11 @@ function startUploadServer({ failAt, lostMessageResponses = 0 } = {}) {
     let raw = '';
     req.on('data', chunk => { raw += chunk; });
     req.on('end', () => {
+      if (req.method === 'GET' && req.url.endsWith('/members')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ member_id: LUNA_ID, display_name: 'luna.coco', kind: 'agent' }] }));
+        return;
+      }
       const body = JSON.parse(raw);
       let response;
       if (req.url.endsWith('/uploads/prepare')) {
@@ -617,7 +622,7 @@ test('T9: plain text and a typed endpoint — sent to the conversation; |type: c
   assert.deepEqual(Object.keys(posts[0].body).sort(), ['client_msg_id', 'content', 'type']);
 });
 
-test('plain text naming a member after "@" (12-14 seq 1417) exits 1 with the member id and sends nothing; not in a DM, not for a non-member', async () => {
+test('plain text naming a member after "@" exits 1 with the member id and sends nothing; not in a DM, not for a non-member', async () => {
   const text = '@luna.coco 收到，开始复测';
   for (const endpoint of [DISPATCH_CONV, `${DISPATCH_CONV}|type:group|msg:7300000000000000008`]) {
     // eslint-disable-next-line no-await-in-loop
@@ -640,7 +645,41 @@ test('plain text naming a member after "@" (12-14 seq 1417) exits 1 with the mem
   }
 });
 
-test('[STRUCTURED] with content {text} (the 12-14 seq 1408 / 1423 payload) is parsed on c4-send: real mentions, no tag in the text', async () => {
+test('plain text naming a member after "@" in a DM by a bare or legacy id (stored type dm / dm-topic), or a |type:dm-topic endpoint, is sent', async () => {
+  const dm = '019f7000-0000-7000-8000-0000000000e1';
+  const dmTopic = '019f7000-0000-7000-8000-0000000000e2';
+  const mapPath = path.join(tmpHome, 'zylos/components/openmax/runtime/conv-org-map.json');
+  fs.mkdirSync(path.dirname(mapPath), { recursive: true });
+  fs.writeFileSync(mapPath, JSON.stringify({
+    [dm]: { orgId: 'org-test', ts: Date.now(), type: 'DM' },
+    [dmTopic]: { orgId: 'org-test', ts: Date.now(), type: 'dm', sub: true, parentId: dm, ownerKind: 'platform' },
+  }));
+  try {
+    for (const endpoint of [dm, `[OPENMAX DM]/${dm}`, dmTopic, `${dmTopic}|type:dm-topic|of:${dm}`]) {
+      // eslint-disable-next-line no-await-in-loop
+      const { code, stderr, posts } = await dispatch(endpoint, '@luna.coco 周报好了');
+      assert.equal(code, 0, `${endpoint}: ${stderr}`);
+      assert.equal(posts.length, 1, endpoint);
+    }
+  } finally {
+    fs.rmSync(mapPath, { force: true });
+  }
+});
+
+test('plain text with C4 attachments naming a member after "@" warns and is sent (no [STRUCTURED] form for attachments)', async t => {
+  const { server, port, messages } = await startUploadServer();
+  t.after(() => server.close());
+  const file = fixture('file', 'report.txt');
+  const result = await runSend(port, null, null, {
+    ...outboundPacket, endpoint_id: `${DISPATCH_CONV}|type:group`, content: '@luna.coco 请看附件', attachments: [file],
+  });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].content.body.text, '@luna.coco 请看附件');
+  assert.match(result.stderr, /"@luna\.coco" \(member 019f6a10-1af8-73ef-b9bb-08b28dcaa998\), but a message with C4 attachments mentions nobody; sent anyway/);
+});
+
+test('[STRUCTURED] with content {text} is parsed on c4-send: real mentions, no tag in the text', async () => {
   const payload = { content: { text: '@luna.coco 收到' }, mentions: [LUNA_ID] };
   const { code, stderr, posts } = await dispatch(DISPATCH_CONV, `[STRUCTURED]${JSON.stringify(payload)}`);
   assert.equal(code, 0, stderr);

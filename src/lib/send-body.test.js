@@ -272,3 +272,37 @@ test('assertNoPlainTextMentions: a failed roster lookup warns and lets the send 
   await assertNoPlainTextMentions('conv-m', '@luna 请看', 'send',
     mentionDeps(Object.assign(new Error('boom'), { status: 500 })));
 });
+
+test('assertNoPlainTextMentions: only the longest name at one "@", never the sender, and quoted text is not read', async () => {
+  const GAVIN = '019f0000-aaaa-7bbb-8ccc-0000000005b1';
+  const GAVIN_YANG = '019f0000-aaaa-7bbb-8ccc-0000000005b2';
+  const ZHANG = '019f0000-aaaa-7bbb-8ccc-0000000005b3';
+  const ZHANG_SF = '019f0000-aaaa-7bbb-8ccc-0000000005b4';
+  const ZYLOS = '019f0000-aaaa-7bbb-8ccc-0000000005b5';
+  const members = [...roster,
+    { member_id: GAVIN, display_name: 'Gavin', kind: 'human' },
+    { member_id: GAVIN_YANG, display_name: 'Gavin Yang', kind: 'human' },
+    { member_id: ZHANG, display_name: '张三', kind: 'human' },
+    { member_id: ZHANG_SF, display_name: '张三丰', kind: 'human' },
+    { member_id: ZYLOS, display_name: 'zylos', kind: 'human' }];
+  const deps = (selfId) => ({ ...mentionDeps(members), selfId });
+  let e = await refusal(assertNoPlainTextMentions('conv-m', '@Gavin Yang 和 @张三丰 请看', 'send', deps()));
+  assert.ok(e.message.includes(`"mentions":["${GAVIN_YANG}","${ZHANG_SF}"]`), e.message);
+  e = await refusal(assertNoPlainTextMentions('conv-m', '@luna @Gavin 请看', 'send', deps(LUNA)));
+  assert.ok(e.message.includes(`"mentions":["${GAVIN}"]`), e.message);
+  assert.match(e.message, /notify no one, send \[STRUCTURED\]\{"content":"<the same text>"\} \(no mentions\)/);
+  await assertNoPlainTextMentions('conv-m', '@luna 收到', 'send', deps(LUNA));
+  for (const text of [
+    '用 `--author=@luna` 跑',
+    '日志：\n```\n@luna failed\n```\n见上',
+    '~~~\n@Gavin\n~~~',
+    '> @luna 说要改\n我看看',
+    '见 medium.com/@luna/post',
+    'npm i @zylos/core',
+  ]) {
+    // eslint-disable-next-line no-await-in-loop
+    await assertNoPlainTextMentions('conv-m', text, 'send', deps());
+  }
+  e = await refusal(assertNoPlainTextMentions('conv-m', '```\ncode\n```\n@luna 请看', 'send', deps()));
+  assert.ok(e.message.includes(`"mentions":["${LUNA}"]`), e.message);
+});

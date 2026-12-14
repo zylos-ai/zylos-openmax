@@ -281,29 +281,68 @@ export async function assertMentionsInText(conversationId, rawMentions, text, ve
 }
 
 // Plain text mentions nobody (mentions are explicit only, #265): a member's
-// "@<display name>" in it looks like a mention but notifies no one (seen
-// 12-14: plain-text replies starting "@nova-noah" via c4-send). So plain text
-// that names a conversation member after "@" (same match as above) is refused
-// before anything is sent, and the error names each member's id for the
-// [STRUCTURED] resend. Nothing is resolved or inserted. A failed roster lookup
-// warns and sends. Reads GET /conversations/{id}/members only when the text
-// has an "@".
-export async function assertNoPlainTextMentions(conversationId, text, verb, { get, apiPath }) {
-  if (typeof text !== 'string' || !text.includes('@')) return;
+// "@<display name>" in it looks like a mention but notifies no one. So plain
+// text that names a conversation member after "@" (same match as above) is
+// refused before anything is sent, and the error names each member's id for
+// the [STRUCTURED] resend. Nothing is resolved or inserted. A failed roster
+// lookup warns and sends. Reads GET /conversations/{id}/members only when the
+// text has an "@".
+//
+// Quoted text is not read: fenced code blocks, inline code, "> " quote lines,
+// and an "@name" right after or before a "/" (a URL path, an npm scope). At
+// one "@" only the longest matching member name counts ("@Gavin Yang" is not
+// also "@Gavin"); the sender itself (selfId) is never listed.
+function addressedText(text) {
+  const out = [];
+  let fence = null;
+  for (const line of text.split('\n')) {
+    const f = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      continue;
+    }
+    if (f) { fence = f[1]; continue; }
+    if (/^\s*>/.test(line)) continue;
+    out.push(line.replace(/`[^`]*`/g, ' '));
+  }
+  return out.join('\n');
+}
+
+export async function plainTextMentions(conversationId, text, verb, { get, apiPath, selfId = '' }) {
+  if (typeof text !== 'string' || !text.includes('@')) return [];
+  const t = addressedText(text);
+  if (!t.includes('@')) return [];
   let names = null;
   try {
     names = rosterOf(await get(apiPath(`/conversations/${conversationId}/members`)));
   } catch (e) {
     console.warn(`[${verb}] could not read the members of conversation ${conversationId} (${e.message}); not checking "@name" in plain text`);
-    return;
+    return [];
   }
-  const named = [...(names || [])].filter(([, name]) => textHasAtName(text, name));
+  const best = new Map(); // index of the "@" → the [id, name]s with the longest name there
+  for (const [id, name] of names || []) {
+    if (id === selfId) continue;
+    const edge = /[A-Za-z0-9_]$/.test(name) ? '(?![A-Za-z0-9_-])(?!\\.[A-Za-z0-9])' : '';
+    const re = new RegExp(`(?<!/)@${escapeRegExp(name)}${edge}(?!/)`, 'gi');
+    for (const m of t.matchAll(re)) {
+      const prev = best.get(m.index);
+      if (!prev || prev[0][1].length < name.length) best.set(m.index, [[id, name]]);
+      else if (prev[0][1].length === name.length) prev.push([id, name]);
+    }
+  }
+  const hit = new Set([...best.values()].flat().map(([id]) => id));
+  return [...(names || [])].filter(([id]) => hit.has(id));
+}
+
+export async function assertNoPlainTextMentions(conversationId, text, verb, deps) {
+  const named = await plainTextMentions(conversationId, text, verb, deps);
   if (!named.length) return;
   throw Object.assign(
     new Error(`${verb}: the text has ${named.map(([id, name]) => `"@${name}" (member ${id})`).join(', ')}, but plain text `
       + 'mentions nobody — the "@name" only shows, no one is notified. Nothing was sent. To notify them send '
       + `[STRUCTURED]{"content":"<the same text>","mentions":${JSON.stringify(named.map(([id]) => id))}}; `
-      + 'if you do not mean to notify them, drop the "@".'),
+      + 'to send the text as it is and notify no one, send [STRUCTURED]{"content":"<the same text>"} (no mentions); '
+      + 'or drop the "@".'),
     { status: 400, code: 'mention_not_structured' },
   );
 }

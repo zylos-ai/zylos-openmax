@@ -71,7 +71,7 @@ import fs from 'fs';
 import path from 'path';
 import { post, get, getForOrg, apiPath, reacquireToken } from '../src/lib/client.js';
 import { withAuthRetry } from '../src/lib/auth-retry.js';
-import { enabledOrgs } from '../src/lib/config.js';
+import { enabledOrgs, getOrgByOrgId } from '../src/lib/config.js';
 import {
   parseEndpoint,
   newClientMsgId,
@@ -81,10 +81,11 @@ import { uploadMedia, uploadMediaBytes } from '../src/cli/as.js';
 import { parseCardMessage, sendCardMessage } from '../src/lib/card-message.js';
 import {
   parseStructuredMessage, sendStructuredMessage, assertMayBroadcast, rethrowMentionAllNotAllowed,
-  assertMentionsInText, assertNoPlainTextMentions, normalizeMentions, buildSendBody,
+  assertMentionsInText, assertNoPlainTextMentions, plainTextMentions, normalizeMentions, buildSendBody,
 } from '../src/lib/send-body.js';
 import { parseMediaMessage, assertNoMisplacedMediaTag, assertNoMentionsWithoutMedia } from '../src/lib/media-message.js';
-import { lookupConvOrg, registerConvOrg, convRecordFields } from '../src/lib/conv-org.js';
+import { lookupConvOrg, lookupConvRecord, registerConvOrg, convRecordFields } from '../src/lib/conv-org.js';
+import { endpointKindOf } from '../src/lib/session-group.js';
 import { RUNTIME_DIR } from '../src/lib/session.js';
 import {
   planReplyMetadata, attachRunToCardRequest, classifySendError, sha256, semanticBodyHash,
@@ -296,6 +297,21 @@ async function sendAttachedMessage(ep, message, files) {
   return result;
 }
 
+// The conversation's kind (dm, group, dm-topic, …): the endpoint's |type:,
+// else the stored record (conv-org-map.json), else the conversation record;
+// '' when none says.
+async function conversationKind(ep) {
+  if (ep.endpointType) return ep.endpointType;
+  const stored = endpointKindOf(lookupConvRecord(ep.conversationId));
+  if (stored) return stored;
+  try {
+    const conv = await get(apiPath(`/conversations/${ep.conversationId}`));
+    return endpointKindOf(convRecordFields(conv?.data && !conv.type ? conv.data : conv)) || '';
+  } catch {
+    return '';
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
   if (args.length === 1 || (args.length === 0 && process.stdin.isTTY)) {
@@ -392,9 +408,20 @@ async function main() {
     }
     // Plain text naming a member after "@" would mention nobody: refused,
     // pointing to [STRUCTURED] (src/lib/send-body.js). Not in a DM, where
-    // the peer sees every message anyway.
-    if (!structured && !card && !media && !/^dm/i.test(ep.endpointType || '')) {
-      await assertNoPlainTextMentions(ep.conversationId, message, 'send', { get: (p) => get(p), apiPath });
+    // the peer sees every message anyway. With C4 attachments there is no
+    // [STRUCTURED] form, so it only warns and sends.
+    if (!structured && !card && !media && message.includes('@') && !/^dm/i.test(await conversationKind(ep))) {
+      const deps = { get: (p) => get(p), apiPath, selfId: getOrgByOrgId(process.env.COCO_ORG_ID)?.self?.member_id || '' };
+      if (!attachments) {
+        await assertNoPlainTextMentions(ep.conversationId, message, 'send', deps);
+      } else {
+        const named = await plainTextMentions(ep.conversationId, message, 'send', deps);
+        if (named.length) {
+          console.warn(`[send] the text has ${named.map(([id, name]) => `"@${name}" (member ${id})`).join(', ')}, but a message `
+            + 'with C4 attachments mentions nobody; sent anyway. To notify them, send a separate '
+            + `[STRUCTURED]{"content":"<text with the @name>","mentions":${JSON.stringify(named.map(([id]) => id))}}.`);
+        }
+      }
     }
     // Taken before the request: the watch reads it as "sent no later than",
     // and the response can come back after the peer has already reacted.
