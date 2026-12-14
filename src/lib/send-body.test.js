@@ -304,6 +304,20 @@ test('assertNoPlainTextMentions: only the longest name at one "@", never the sen
     await assertNoPlainTextMentions('conv-m', text, 'send', deps());
   }
   await assertNoPlainTextMentions('conv-m', '见 https://x.com/@luna 和 https://x.com/a/@Gavin', 'send', deps());
+  await assertNoPlainTextMentions('conv-m', '见 https://x.com/@luna，谢谢', 'send', deps());
+  // A URL ends at its last ASCII character or at a bracket/quote, not at the next space: an "@name"
+  // right after a link with no space in between (usual in Chinese) is still read.
+  for (const text of [
+    '见 https://a.com/x，@gavin 请看',
+    '链接 https://a.com/x。@gavin 看下',
+    '见https://a.com/x请@gavin看',
+    '见[文档](https://a.com/x)@gavin',
+    '<https://a.com/x>@gavin',
+  ]) {
+    // eslint-disable-next-line no-await-in-loop
+    e = await refusal(assertNoPlainTextMentions('conv-m', text, 'send', deps()));
+    assert.ok(e.message.includes(`"mentions":["${GAVIN}"]`), `${text}: ${e.message}`);
+  }
   // "/" alone is no reason to skip: "@luna/@Gavin" names two members, not an npm scope or a URL.
   e = await refusal(assertNoPlainTextMentions('conv-m', '@luna/@Gavin 请看', 'send', deps()));
   assert.ok(e.message.includes(`"mentions":["${LUNA}","${GAVIN}"]`), e.message);

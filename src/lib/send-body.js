@@ -289,7 +289,8 @@ export async function assertMentionsInText(conversationId, rawMentions, text, ve
 // text has an "@".
 //
 // Quoted text is not read: fenced code blocks, inline code, "> " quote lines,
-// URLs (scheme://…), and an "@name/" followed by a package name (an npm scope,
+// URLs (scheme://… up to the first space, non-ASCII character, bracket or
+// quote), and an "@name/" followed by a package name (an npm scope,
 // "@zylos/core"); "@a/@b" is still read as two mentions. At
 // one "@" only the longest matching member name counts ("@Gavin Yang" is not
 // also "@Gavin"); the sender itself (selfId) is never listed.
@@ -304,7 +305,7 @@ function addressedText(text) {
     }
     if (f) { fence = f[1]; continue; }
     if (/^\s*>/.test(line)) continue;
-    out.push(line.replace(/`[^`]*`/g, ' ').replace(/\b[a-z][a-z0-9+.-]*:\/\/\S*/gi, ' '));
+    out.push(line.replace(/`[^`]*`/g, ' ').replace(/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s<>()\[\]"'\u0080-￿]*/gi, ' '));
   }
   return out.join('\n');
 }
