@@ -91,6 +91,17 @@ test('T10: the four send verbs still send, with exactly one deprecation line on 
   }
 });
 
+test('comm.send refuses content starting with a c4-send tag (12-14 seq 1408 / 1423): exit 1, nothing posted', async () => {
+  const structured = '[STRUCTURED]{"content":{"text":"@nova-noah 收到"},"mentions":["019f65b1-8705-7cef-83e7-0aaf322a5e77"]}';
+  for (const content of [structured, { text: structured }, ' [CARD]{"title":"x"}', '[MEDIA:file]/tmp/a.txt', '[MENTIONS]["m-1"]']) {
+    // eslint-disable-next-line no-await-in-loop
+    const r = await run('comm.send', { conversationId: CONV, content });
+    assert.equal(r.ok, false, JSON.stringify(content));
+    assert.equal(r.posts.length, 0, `${JSON.stringify(content)}: nothing sent`);
+    assert.match(r.stderr, /only c4-send reads/);
+  }
+});
+
 test('T10: other comm.* commands print no deprecation warning', async () => {
   for (const [verb, params] of [['comm.get_conversation', { conversationId: CONV }], ['comm.create_dm', { peerMemberId: 'm-peer' }]]) {
     // eslint-disable-next-line no-await-in-loop

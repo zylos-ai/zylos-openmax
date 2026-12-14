@@ -498,6 +498,22 @@ function warnDeprecatedSend(verb) {
     + `send with ${SEND_REPLACEMENT[verb]} (see SKILL.md "Session Groups and Sending")`);
 }
 
+// comm.send posts its content as written: a `[STRUCTURED]` / `[CARD]` /
+// `[MEDIA:…]` / `[MENTIONS]` tag means something only on c4-send, so here it
+// would go out as raw text that mentions nobody and shows the JSON (seen
+// 12-14: `comm.send` with content "[STRUCTURED]{…mentions…}"). Refused,
+// nothing sent.
+const C4_TAG_RE = /^\s*(\[(?:STRUCTURED|CARD|MENTIONS)\]|\[MEDIA:)/;
+function refuseC4Tag(content) {
+  const text = typeof content === 'string' ? content : content?.text;
+  const tag = typeof text === 'string' && C4_TAG_RE.exec(text)?.[1];
+  if (tag) {
+    throw new Error(`comm.send: the content starts with ${tag}, which only c4-send reads — comm.send would post it `
+      + 'as plain text (no mentions, no card, the raw JSON shown). Nothing was sent. Send the same message with '
+      + `c4-send.js openmax '<endpoint>' (see SKILL.md "Session Groups and Sending").`);
+  }
+}
+
 // A conversation this agent just created: store its org and type
 // (conv-org-map.json), so the first send into it resolves its session group
 // without another lookup. Best-effort; the response is returned unchanged.
@@ -684,6 +700,7 @@ const COMMANDS = {
     // value costs no request at all.
     warnDeprecatedSend('comm.send');
     requireUuid(params, 'conversationId');
+    refuseC4Tag(params.content);
     const extras = readSendExtras(params, 'comm.send');
     const noRun = readNoRun(params, 'comm.send');
     const sourceMessageId = readSourceMessageId(params, 'comm.send');

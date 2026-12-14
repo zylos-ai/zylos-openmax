@@ -280,6 +280,34 @@ export async function assertMentionsInText(conversationId, rawMentions, text, ve
   if (missing.length) throw mentionsNotVisibleError(verb, missing);
 }
 
+// Plain text mentions nobody (mentions are explicit only, #265): a member's
+// "@<display name>" in it looks like a mention but notifies no one (seen
+// 12-14: plain-text replies starting "@nova-noah" via c4-send). So plain text
+// that names a conversation member after "@" (same match as above) is refused
+// before anything is sent, and the error names each member's id for the
+// [STRUCTURED] resend. Nothing is resolved or inserted. A failed roster lookup
+// warns and sends. Reads GET /conversations/{id}/members only when the text
+// has an "@".
+export async function assertNoPlainTextMentions(conversationId, text, verb, { get, apiPath }) {
+  if (typeof text !== 'string' || !text.includes('@')) return;
+  let names = null;
+  try {
+    names = rosterOf(await get(apiPath(`/conversations/${conversationId}/members`)));
+  } catch (e) {
+    console.warn(`[${verb}] could not read the members of conversation ${conversationId} (${e.message}); not checking "@name" in plain text`);
+    return;
+  }
+  const named = [...(names || [])].filter(([, name]) => textHasAtName(text, name));
+  if (!named.length) return;
+  throw Object.assign(
+    new Error(`${verb}: the text has ${named.map(([id, name]) => `"@${name}" (member ${id})`).join(', ')}, but plain text `
+      + 'mentions nobody — the "@name" only shows, no one is notified. Nothing was sent. To notify them send '
+      + `[STRUCTURED]{"content":"<the same text>","mentions":${JSON.stringify(named.map(([id]) => id))}}; `
+      + 'if you do not mean to notify them, drop the "@".'),
+    { status: 400, code: 'mention_not_structured' },
+  );
+}
+
 export function rethrowMentionAllNotAllowed(err, params, mentions, verb) {
   const types = broadcastMentionTypes(mentions);
   if (types.length && err?.status === 403 && MENTION_ALL_NOT_ALLOWED_RE.test(err.message)) {

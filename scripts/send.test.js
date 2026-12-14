@@ -617,6 +617,38 @@ test('T9: plain text and a typed endpoint — sent to the conversation; |type: c
   assert.deepEqual(Object.keys(posts[0].body).sort(), ['client_msg_id', 'content', 'type']);
 });
 
+test('plain text naming a member after "@" (12-14 seq 1417) exits 1 with the member id and sends nothing; not in a DM, not for a non-member', async () => {
+  const text = '@luna.coco 收到，开始复测';
+  for (const endpoint of [DISPATCH_CONV, `${DISPATCH_CONV}|type:group|msg:7300000000000000008`]) {
+    // eslint-disable-next-line no-await-in-loop
+    const { code, stderr, posts } = await dispatch(endpoint, text);
+    assert.equal(code, 1, endpoint);
+    assert.equal(posts.length, 0, `${endpoint}: nothing sent`);
+    const err = JSON.parse(stderr.trim().split('\n').pop());
+    assert.equal(err.code, 'mention_not_structured');
+    assert.ok(err.error.includes(`"mentions":["${LUNA_ID}"]`), err.error);
+  }
+  for (const [endpoint, message] of [
+    [`${DISPATCH_CONV}|type:dm`, text],            // a DM: the peer sees it anyway
+    [DISPATCH_CONV, '@luna 请看 / mail luna.coco@x.y'],   // no member's "@name"
+  ]) {
+    // eslint-disable-next-line no-await-in-loop
+    const { code, stderr, posts } = await dispatch(endpoint, message);
+    assert.equal(code, 0, stderr);
+    assert.equal(posts.length, 1);
+    assert.equal('mentions' in posts[0].body, false);
+  }
+});
+
+test('[STRUCTURED] with content {text} (the 12-14 seq 1408 / 1423 payload) is parsed on c4-send: real mentions, no tag in the text', async () => {
+  const payload = { content: { text: '@luna.coco 收到' }, mentions: [LUNA_ID] };
+  const { code, stderr, posts } = await dispatch(DISPATCH_CONV, `[STRUCTURED]${JSON.stringify(payload)}`);
+  assert.equal(code, 0, stderr);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.content.body.text, '@luna.coco 收到');
+  assert.deepEqual(posts[0].body.mentions, [{ type: 'member', member_id: LUNA_ID }]);
+});
+
 test('T11: a legacy thread endpoint is sent to its leading conversation, no parent_id, with a stderr warning', async () => {
   const thread = '019f7000-0000-7000-8000-0000000000d2';
   for (const endpoint of [`${DISPATCH_CONV}|thread:${thread}|parent:7300000000000000009`, `[OPENMAX THREAD]/${DISPATCH_CONV}|thread:${thread}`]) {

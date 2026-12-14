@@ -59,7 +59,9 @@
  * mentions (MentionInput[]) are sent only when given explicitly, in a
  * [STRUCTURED] body or a [MEDIA:…] message's [MENTIONS] line: `@name` in text
  * (or in a caption) is plain text. cws-comm only stores
- * mentions the client supplies and never parses them out of the text.
+ * mentions the client supplies and never parses them out of the text. Plain
+ * text (outside a DM) with a conversation member's "@<display name>" is
+ * therefore refused, pointing to [STRUCTURED] (assertNoPlainTextMentions).
  *
  * Auth: Bearer api_key (canonical store: config.agent.api_key) plus
  *       X-Workspace-Id header (handled by client.js).
@@ -79,7 +81,7 @@ import { uploadMedia, uploadMediaBytes } from '../src/cli/as.js';
 import { parseCardMessage, sendCardMessage } from '../src/lib/card-message.js';
 import {
   parseStructuredMessage, sendStructuredMessage, assertMayBroadcast, rethrowMentionAllNotAllowed,
-  assertMentionsInText, normalizeMentions, buildSendBody,
+  assertMentionsInText, assertNoPlainTextMentions, normalizeMentions, buildSendBody,
 } from '../src/lib/send-body.js';
 import { parseMediaMessage, assertNoMisplacedMediaTag, assertNoMentionsWithoutMedia } from '../src/lib/media-message.js';
 import { lookupConvOrg, registerConvOrg, convRecordFields } from '../src/lib/conv-org.js';
@@ -387,6 +389,12 @@ async function main() {
     if (!attachments && !structured && !card && !media) {
       assertNoMisplacedMediaTag(message);
       assertNoMentionsWithoutMedia(message);
+    }
+    // Plain text naming a member after "@" would mention nobody: refused,
+    // pointing to [STRUCTURED] (src/lib/send-body.js). Not in a DM, where
+    // the peer sees every message anyway.
+    if (!structured && !card && !media && !/^dm/i.test(ep.endpointType || '')) {
+      await assertNoPlainTextMentions(ep.conversationId, message, 'send', { get: (p) => get(p), apiPath });
     }
     // Taken before the request: the watch reads it as "sent no later than",
     // and the response can come back after the peer has already reacted.

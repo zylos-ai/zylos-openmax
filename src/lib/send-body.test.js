@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import {
   buildSendBody, readSendExtras, parseStructuredMessage, sendStructuredMessage, StructuredMessageError, STRUCTURED_PREFIX,
-  assertMentionsInText, textHasAtName, mentionVisibleText, mentionsNotVisibleError,
+  assertMentionsInText, assertNoPlainTextMentions, textHasAtName, mentionVisibleText, mentionsNotVisibleError,
 } from './send-body.js';
 import { createRunStore } from './activity/run-store.js';
 
@@ -253,4 +253,22 @@ test('[STRUCTURED] records the turn\'s first delivered reply; the body is unchan
     ...deps, post: async () => { throw err; },
   }), /bad/);
   assert.equal(settled.length, 1);
+});
+
+test('🔴 assertNoPlainTextMentions: a member\'s "@name" in plain text is refused with every matching member id; no "@" → no lookup', async () => {
+  const none = mentionDeps();
+  await assertNoPlainTextMentions('conv-m', '请看 luna', 'send', none);
+  assert.equal(none.gets.length, 0, 'no "@", no roster read');
+  await assertNoPlainTextMentions('conv-m', '@luna.coco 请看', 'send', mentionDeps());
+  const twins = [...roster, { member_id: '019f0000-aaaa-7bbb-8ccc-0000000005a3', display_name: 'Luna', kind: 'human' }];
+  const e = await refusal(assertNoPlainTextMentions('conv-m', '@luna 和 @小B请看', 'send', mentionDeps({ data: twins })));
+  assert.equal(e.code, 'mention_not_structured');
+  assert.equal(e.status, 400);
+  assert.ok(e.message.includes(`"mentions":["${LUNA}","${XIAO_B}","019f0000-aaaa-7bbb-8ccc-0000000005a3"]`), e.message);
+  assert.match(e.message, /Nothing was sent/);
+});
+
+test('assertNoPlainTextMentions: a failed roster lookup warns and lets the send go', async () => {
+  await assertNoPlainTextMentions('conv-m', '@luna 请看', 'send',
+    mentionDeps(Object.assign(new Error('boom'), { status: 500 })));
 });
