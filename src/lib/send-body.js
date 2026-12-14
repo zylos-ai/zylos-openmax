@@ -289,7 +289,8 @@ export async function assertMentionsInText(conversationId, rawMentions, text, ve
 // text has an "@".
 //
 // Quoted text is not read: fenced code blocks, inline code, "> " quote lines,
-// and an "@name" right after or before a "/" (a URL path, an npm scope). At
+// URLs (scheme://…), and an "@name/" followed by a package name (an npm scope,
+// "@zylos/core"); "@a/@b" is still read as two mentions. At
 // one "@" only the longest matching member name counts ("@Gavin Yang" is not
 // also "@Gavin"); the sender itself (selfId) is never listed.
 function addressedText(text) {
@@ -303,7 +304,7 @@ function addressedText(text) {
     }
     if (f) { fence = f[1]; continue; }
     if (/^\s*>/.test(line)) continue;
-    out.push(line.replace(/`[^`]*`/g, ' '));
+    out.push(line.replace(/`[^`]*`/g, ' ').replace(/\b[a-z][a-z0-9+.-]*:\/\/\S*/gi, ' '));
   }
   return out.join('\n');
 }
@@ -323,7 +324,7 @@ export async function plainTextMentions(conversationId, text, verb, { get, apiPa
   for (const [id, name] of names || []) {
     if (id === selfId) continue;
     const edge = /[A-Za-z0-9_]$/.test(name) ? '(?![A-Za-z0-9_-])(?!\\.[A-Za-z0-9])' : '';
-    const re = new RegExp(`(?<!/)@${escapeRegExp(name)}${edge}(?!/)`, 'gi');
+    const re = new RegExp(`@${escapeRegExp(name)}${edge}(?!/[a-z0-9])`, 'gi');
     for (const m of t.matchAll(re)) {
       const prev = best.get(m.index);
       if (!prev || prev[0][1].length < name.length) best.set(m.index, [[id, name]]);

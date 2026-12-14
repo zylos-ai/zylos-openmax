@@ -492,7 +492,7 @@ const DISPATCH_CONV = '019f7000-0000-7000-8000-0000000000d1';
 
 // A fake cws-core: interaction-requests answer with a message id and action ids,
 // messages with an id. Records every POST.
-function startDispatchServer() {
+function startDispatchServer({ convType } = {}) {
   const posts = [];
   const server = http.createServer((req, res) => {
     let raw = '';
@@ -503,6 +503,8 @@ function startDispatchServer() {
       // The conversation roster, for the "@name" check of an explicit mention.
       const out = req.method === 'GET' && req.url.endsWith('/members')
         ? { data: [{ member_id: LUNA_ID, display_name: 'luna.coco', kind: 'agent' }] }
+        : convType && req.method === 'GET' && /^\/api\/v1\/conversations\/[^/]+$/.test(req.url)
+        ? { id: req.url.split('/').pop(), type: convType }
         : req.url.endsWith('/interaction-requests')
         ? { message_id: `7300000000000000${String(posts.length).padStart(3, '0')}`, action_ids: (body.choice?.options || []).map((_, i) => `act_${i}`) }
         : { id: `7300000000000001${String(posts.length).padStart(3, '0')}` };
@@ -515,9 +517,9 @@ function startDispatchServer() {
   });
 }
 
-async function dispatch(endpoint, message) {
+async function dispatch(endpoint, message, serverOpts) {
   fs.rmSync(RUNS_DIR, { recursive: true, force: true });
-  const { server, posts, port } = await startDispatchServer();
+  const { server, posts, port } = await startDispatchServer(serverOpts);
   try {
     const r = await runSend(port, endpoint, message);
     return { ...r, posts };
@@ -664,6 +666,17 @@ test('plain text naming a member after "@" in a DM by a bare or legacy id (store
   } finally {
     fs.rmSync(mapPath, { force: true });
   }
+});
+
+test('plain text naming a member after "@" to a bare id with no stored record reads the conversation: a DM is sent, a group is refused', async () => {
+  const dm = '019f7000-0000-7000-8000-0000000000e3';
+  const group = '019f7000-0000-7000-8000-0000000000e4';
+  let r = await dispatch(dm, '@luna.coco 周报好了', { convType: 'DM' });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.posts.length, 1);
+  r = await dispatch(group, '@luna.coco 周报好了', { convType: 'GROUP' });
+  assert.equal(r.code, 1);
+  assert.equal(r.posts.length, 0);
 });
 
 test('plain text with C4 attachments naming a member after "@" warns and is sent (no [STRUCTURED] form for attachments)', async t => {

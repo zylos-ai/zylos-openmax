@@ -303,6 +303,10 @@ test('assertNoPlainTextMentions: only the longest name at one "@", never the sen
     // eslint-disable-next-line no-await-in-loop
     await assertNoPlainTextMentions('conv-m', text, 'send', deps());
   }
+  await assertNoPlainTextMentions('conv-m', '见 https://x.com/@luna 和 https://x.com/a/@Gavin', 'send', deps());
+  // "/" alone is no reason to skip: "@luna/@Gavin" names two members, not an npm scope or a URL.
+  e = await refusal(assertNoPlainTextMentions('conv-m', '@luna/@Gavin 请看', 'send', deps()));
+  assert.ok(e.message.includes(`"mentions":["${LUNA}","${GAVIN}"]`), e.message);
   e = await refusal(assertNoPlainTextMentions('conv-m', '```\ncode\n```\n@luna 请看', 'send', deps()));
   assert.ok(e.message.includes(`"mentions":["${LUNA}"]`), e.message);
 });
