@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import {
   buildSendBody, readSendExtras, parseStructuredMessage, sendStructuredMessage, StructuredMessageError, STRUCTURED_PREFIX,
-  assertMentionsInText, textHasAtName, mentionVisibleText, mentionsNotVisibleError,
+  assertMentionsInText, assertNoPlainTextMentions, textHasAtName, mentionVisibleText, mentionsNotVisibleError,
 } from './send-body.js';
 import { createRunStore } from './activity/run-store.js';
 
@@ -253,4 +253,75 @@ test('[STRUCTURED] records the turn\'s first delivered reply; the body is unchan
     ...deps, post: async () => { throw err; },
   }), /bad/);
   assert.equal(settled.length, 1);
+});
+
+test('🔴 assertNoPlainTextMentions: a member\'s "@name" in plain text is refused with every matching member id; no "@" → no lookup', async () => {
+  const none = mentionDeps();
+  await assertNoPlainTextMentions('conv-m', '请看 luna', 'send', none);
+  assert.equal(none.gets.length, 0, 'no "@", no roster read');
+  await assertNoPlainTextMentions('conv-m', '@luna.coco 请看', 'send', mentionDeps());
+  const twins = [...roster, { member_id: '019f0000-aaaa-7bbb-8ccc-0000000005a3', display_name: 'Luna', kind: 'human' }];
+  const e = await refusal(assertNoPlainTextMentions('conv-m', '@luna 和 @小B请看', 'send', mentionDeps({ data: twins })));
+  assert.equal(e.code, 'mention_not_structured');
+  assert.equal(e.status, 400);
+  assert.ok(e.message.includes(`"mentions":["${LUNA}","${XIAO_B}","019f0000-aaaa-7bbb-8ccc-0000000005a3"]`), e.message);
+  assert.match(e.message, /Nothing was sent/);
+});
+
+test('assertNoPlainTextMentions: a failed roster lookup warns and lets the send go', async () => {
+  await assertNoPlainTextMentions('conv-m', '@luna 请看', 'send',
+    mentionDeps(Object.assign(new Error('boom'), { status: 500 })));
+});
+
+test('assertNoPlainTextMentions: only the longest name at one "@", never the sender, and quoted text is not read', async () => {
+  const GAVIN = '019f0000-aaaa-7bbb-8ccc-0000000005b1';
+  const GAVIN_YANG = '019f0000-aaaa-7bbb-8ccc-0000000005b2';
+  const ZHANG = '019f0000-aaaa-7bbb-8ccc-0000000005b3';
+  const ZHANG_SF = '019f0000-aaaa-7bbb-8ccc-0000000005b4';
+  const ZYLOS = '019f0000-aaaa-7bbb-8ccc-0000000005b5';
+  const members = [...roster,
+    { member_id: GAVIN, display_name: 'Gavin', kind: 'human' },
+    { member_id: GAVIN_YANG, display_name: 'Gavin Yang', kind: 'human' },
+    { member_id: ZHANG, display_name: '张三', kind: 'human' },
+    { member_id: ZHANG_SF, display_name: '张三丰', kind: 'human' },
+    { member_id: ZYLOS, display_name: 'zylos', kind: 'human' }];
+  const deps = (selfId) => ({ ...mentionDeps(members), selfId });
+  let e = await refusal(assertNoPlainTextMentions('conv-m', '@Gavin Yang 和 @张三丰 请看', 'send', deps()));
+  assert.ok(e.message.includes(`"mentions":["${GAVIN_YANG}","${ZHANG_SF}"]`), e.message);
+  e = await refusal(assertNoPlainTextMentions('conv-m', '@luna @Gavin 请看', 'send', deps(LUNA)));
+  assert.ok(e.message.includes(`"mentions":["${GAVIN}"]`), e.message);
+  assert.match(e.message, /notify no one, send \[STRUCTURED\]\{"content":"<the same text>"\} \(no mentions\)/);
+  await assertNoPlainTextMentions('conv-m', '@luna 收到', 'send', deps(LUNA));
+  for (const text of [
+    '用 `--author=@luna` 跑',
+    '日志：\n```\n@luna failed\n```\n见上',
+    '~~~\n@Gavin\n~~~',
+    '> @luna 说要改\n我看看',
+    '见 medium.com/@luna/post',
+    'npm i @zylos/core',
+  ]) {
+    // eslint-disable-next-line no-await-in-loop
+    await assertNoPlainTextMentions('conv-m', text, 'send', deps());
+  }
+  await assertNoPlainTextMentions('conv-m', '见 https://x.com/@luna 和 https://x.com/a/@Gavin', 'send', deps());
+  await assertNoPlainTextMentions('conv-m', '见 https://x.com/@luna，谢谢', 'send', deps());
+  // A URL ends at its last ASCII character or at a bracket/quote, not at the next space: an "@name"
+  // right after a link with no space in between (usual in Chinese) is still read.
+  for (const text of [
+    '见 https://a.com/x，@gavin 请看',
+    '链接 https://a.com/x。@gavin 看下',
+    '见https://a.com/x请@gavin看',
+    '见[文档](https://a.com/x)@gavin',
+    '<https://a.com/x>@gavin',
+    '见 https://a.com/x @gavin 请看',
+  ]) {
+    // eslint-disable-next-line no-await-in-loop
+    e = await refusal(assertNoPlainTextMentions('conv-m', text, 'send', deps()));
+    assert.ok(e.message.includes(`"mentions":["${GAVIN}"]`), `${text}: ${e.message}`);
+  }
+  // "/" alone is no reason to skip: "@luna/@Gavin" names two members, not an npm scope or a URL.
+  e = await refusal(assertNoPlainTextMentions('conv-m', '@luna/@Gavin 请看', 'send', deps()));
+  assert.ok(e.message.includes(`"mentions":["${LUNA}","${GAVIN}"]`), e.message);
+  e = await refusal(assertNoPlainTextMentions('conv-m', '```\ncode\n```\n@luna 请看', 'send', deps()));
+  assert.ok(e.message.includes(`"mentions":["${LUNA}"]`), e.message);
 });
