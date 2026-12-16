@@ -594,3 +594,13 @@ test('card expiry: expiresIn is sent, the server\'s expires_at is recorded, comm
   assert.equal(answered.out.expired, false);
   assert.equal(answered.out.actionable, true);
 });
+
+test('card expiry: comm.ask_card records the server\'s expires_at too', async () => {
+  const home = tmpHome();
+  const r = await run(home, 'comm.ask_card', {
+    conversationId: '019f0000-aaaa-7bbb-8ccc-000000000302', kind: 'upgrade', askedOf: 'm-owner', title: '要升级吗', text: 'x', options: ['升级', '先不升'], expiresIn: '1d',
+  }, { data: { message_id: 'c1', action_ids: ['opt_1', 'opt_2'], expires_at: '2026-12-21T00:00:00Z' } });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.requests.at(-1).body.expires_in_minutes, 1440);
+  assert.equal(JSON.parse(fs.readFileSync(pendingFile(home), 'utf8'))[0].expiresAt, '2026-12-21T00:00:00.000Z');
+});
