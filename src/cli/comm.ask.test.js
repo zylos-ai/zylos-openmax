@@ -569,3 +569,28 @@ test('comm.answered on a form: a prototype key (constructor) is not a question, 
   assert.equal(typed.out.actionable, false);
   assert.match(typed.out.reason, /question keys not on this card: constructor/);
 });
+
+test('card expiry: expiresIn is sent, the server\'s expires_at is recorded, comm.pending marks a card past it expired', async () => {
+  const home = tmpHome();
+  const r = await run(home, 'comm.ask', { ...FORM, interactionType: 'form', askedOf: 'm-kevin', expiresIn: '90m' },
+    { data: { ...FORM_RES.data, expires_at: '2026-12-20T10:00:00Z' } });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.requests.find((q) => q.method === 'POST').body.expires_in_minutes, 90);
+  assert.equal(JSON.parse(fs.readFileSync(pendingFile(home), 'utf8'))[0].expiresAt, '2026-12-20T10:00:00.000Z');
+
+  const now = Date.now();
+  seed(home, [
+    formRec({ cardMessageId: 'past', expiresAt: new Date(now - 60_000).toISOString() }),
+    formRec({ cardMessageId: 'live', expiresAt: new Date(now + 3600_000).toISOString() }),
+    formRec({ cardMessageId: 'old', askedAt: new Date(now - 31 * 24 * 3600 * 1000).toISOString() }),
+  ]);
+  const pending = await run(home, 'comm.pending', {});
+  const expired = Object.fromEntries(pending.out.map((p) => [p.cardMessageId, p.expired]));
+  assert.deepEqual(expired, { past: true, live: false, old: true });
+  assert.equal(typeof pending.out.find((p) => p.cardMessageId === 'live').expiresAtLocal, 'string');
+
+  // A receipt read after the declared expiry was accepted by the server in time: not refused.
+  const answered = await run(home, 'comm.answered', { cardMessageId: 'past', selectedActionIds: 'opt_1', otherSelected: '', otherTextKeys: '', textKeys: '', actorMemberId: 'm-kevin' });
+  assert.equal(answered.out.expired, false);
+  assert.equal(answered.out.actionable, true);
+});

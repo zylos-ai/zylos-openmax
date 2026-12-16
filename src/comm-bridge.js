@@ -45,7 +45,7 @@ import {
   handleImOwnerNotice, createDedup, refreshOwnerEndpoint, IM_OWNER_NOTICE_TYPE,
 } from './lib/im-owner-notice.js';
 import { classifySystemEvent, isSenderlessUpdate, routeImOwnerNotice } from './lib/system-event-routing.js';
-import { formatReceiptForModel, isReceiptRedirect, receiptFacts, resolveReplyTarget } from './lib/interaction-receipt.js';
+import { answeredCardOf, cardExpiryChangeFacts, formatReceiptForModel, isReceiptRedirect, receiptFacts, resolveReplyTarget } from './lib/interaction-receipt.js';
 import { connectorPreferenceOf } from './lib/connector-preference.js';
 import { skillPreferenceOf, skillPreferenceApplies } from './lib/skill-preference.js';
 import { registerSkillTurn, dropSkillTurn, noteSkillTurnSessionGroup } from './lib/activity/skills-used.js';
@@ -75,7 +75,7 @@ import { createComputerRemoteConnector, isComputerRemoteCommand } from './lib/co
 import { logSystemFrame } from './lib/system-events.js';
 import { createReceiptWatcher, CARD_RECORDED_EVENT } from './lib/receipt-watch.js';
 import { createDmSeenWatcher, resolveDmSeenConfig, drainSentMarkers, buildUnseenPrompt, SENT_DIR } from './lib/dm-seen-watch.js';
-import { findPendingQuestion } from './lib/pending-question.js';
+import { findPendingQuestion, updatePendingExpiry } from './lib/pending-question.js';
 import { recordConfirmReceiptWithHint } from './lib/connector-confirm.js';
 import { createConnectResultQueue, CONNECT_RESULT_RESEND_INTERVAL_MS } from './lib/connect-result-queue.js';
 import { createOnlineReporter } from './lib/online-report.js';
@@ -1047,7 +1047,20 @@ function makeOrgMessageHandler(orgConfig, sessionRef, inboxLedger, wsRef, receip
     // Tell the lost-receipt watcher this card's receipt arrived (live or via
     // /sync) so it does not fire a catch-up for it. Noted before the inbox
     // dedupe below: a duplicate delivery still proves the receipt arrived.
-    const answeredCard = resolveReplyTarget(msg).cardMessageId;
+    // A card's expiry-change notice comes as a receipt for the card but answers
+    // nothing: it moves the expiry on the local record, and it must not tell
+    // the lost-receipt watcher that the card's answer arrived.
+    const expiryChange = cardExpiryChangeFacts(msg);
+    if (expiryChange?.cardMessageId) {
+      try {
+        if (updatePendingExpiry(expiryChange.cardMessageId, expiryChange.expiresAt)) {
+          log(`[${orgConfig.slug}] card ${expiryChange.cardMessageId} now expires at ${expiryChange.expiresAt}`);
+        }
+      } catch (e) {
+        warn(`[${orgConfig.slug}] expiry change for card ${expiryChange.cardMessageId} not recorded: ${e.message}`);
+      }
+    }
+    const answeredCard = answeredCardOf(msg);
     if (answeredCard) receiptWatch?.onReceipt(answeredCard);
     // OPENM-1239: a connector write-confirmation card's answer is written HERE,
     // from the system-sent receipt (receiptFacts returns null for anything
@@ -1493,6 +1506,7 @@ function makeOrgMessageHandler(orgConfig, sessionRef, inboxLedger, wsRef, receip
         chatHistory: chatHistoryOf(msg),
         orgId: orgConfig.org_id, orgName: orgConfig.org_name,
         receipt: receiptFacts(msg),
+        cardExpiryChange: cardExpiryChangeFacts(msg),
         preferredConnectors: connectorPreferenceOf(msg),
         preferredSkills,
         wfRef: workflowRefOf(msg),

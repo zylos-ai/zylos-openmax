@@ -31,7 +31,7 @@ import { formatEndpoint } from '../lib/message.js';
 import { getForOrg, postForOrg, patchForOrg, delForOrg, apiPath, reacquireToken } from '../lib/client.js';
 import { withAuthRetry } from '../lib/auth-retry.js';
 import { assertAnswerable, buildChoiceRequest, resolveInteractionType } from '../lib/interaction-request.js';
-import { askForm, assertConfirmCardShape, attachAskedOf, hasAskedOf, postDroppingAskedOf } from '../lib/card-message.js';
+import { askForm, assertConfirmCardShape, attachAskedOf, expiresAtRecord, hasAskedOf, postDroppingAskedOf } from '../lib/card-message.js';
 import { assertAllImChannels } from '../lib/onboarding-channel-guard.js';
 import { formatLocalTime } from '../lib/local-time.js';
 import { SENT_DIR, writeSentMarker, sentMessageId } from '../lib/dm-seen-watch.js';
@@ -44,6 +44,7 @@ import {
   findPendingQuestion,
   formGroupStatus,
   isAnswerAuthorized,
+  isCardExpired,
   isExpired,
   listPendingQuestions,
   recentQuickReplyTo,
@@ -344,6 +345,7 @@ async function askChoice(params, verb) {
     cardMessageId: messageId,
     actionIds,
     askedAt,
+    ...expiresAtRecord(res),
     title: params.title,
     meta,
   });
@@ -974,12 +976,21 @@ const COMMANDS = {
   //   local rendering carries no zone once it is copied anywhere else.
   //   A card in a split group also carries `groupStatus`, so a group with a
   //   card that expired unanswered shows up here as needing a re-ask.
+  //   `expired` is whether the card is past its expiry (`expiresAt`, as the
+  //   server set it, or the window from `askedAt` for a record without one);
+  //   `expiresAtLocal` is for reading, like `askedAtLocal`.
   'comm.pending': () => {
     const records = listPendingQuestions();
     const now = Date.now();
     return records.map((r) => {
       const local = formatLocalTime(r.askedAt);
-      const out = local ? { ...r, askedAtLocal: local } : r;
+      const expiresLocal = r.expiresAt ? formatLocalTime(r.expiresAt) : '';
+      const out = {
+        ...r,
+        ...(local ? { askedAtLocal: local } : {}),
+        ...(expiresLocal ? { expiresAtLocal: expiresLocal } : {}),
+        expired: isCardExpired(r, now),
+      };
       if (!r.group) return out;
       return { ...out, groupStatus: formGroupStatus(r.conversationId, r.group.id, now, { records }) };
     });

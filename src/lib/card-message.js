@@ -240,6 +240,7 @@ export async function sendCardMessage(conversationId, parsed, deps = {}) {
     cardMessageId:  messageId,
     actionIds,
     askedAt:        nowIso,
+    ...expiresAtRecord(res),
     title:          parsed.card?.title,
     meta:           parsed.meta,
   }, deps.recordOptions);
@@ -349,6 +350,19 @@ function namesAskedOf(err) {
 export const DM_ANSWERERS_NOTE = 'answerers dropped: this conversation is a DM, so there is only one person to answer and answerers would only add an @ and a notification. askedOf is unchanged.';
 
 /**
+ * The card's expiry as the server set it (`expires_at` on the send response),
+ * for the pending record. The server computes it from its own clock and the
+ * declared `expiresIn`, or its default when none was declared; nothing here
+ * computes one. A server that does not return it leaves the record without
+ * one, and the record keeps the window counted from `askedAt`.
+ */
+export function expiresAtRecord(res) {
+  const raw = res?.expires_at ?? res?.data?.expires_at;
+  if (typeof raw !== 'string' || Number.isNaN(Date.parse(raw))) return {};
+  return { expiresAt: new Date(Date.parse(raw)).toISOString() };
+}
+
+/**
  * Ask a choice form and write down what was asked: the form counterpart of
  * `sendCardMessage`'s choice path, shared by `[CARD]` and `comm.ask` so the
  * two cannot record different things for the same question.
@@ -433,6 +447,7 @@ export async function askForm(conversationId, parsed, deps = {}, verb = 'comm.as
     questions,
     ...(request.form.group ? { group: request.form.group } : {}),
     askedAt:         nowIso,
+    ...expiresAtRecord(res),
     title:           request.form.title,
     // A connector write-confirmation card keeps its summary and blocks (up to
     // CONFIRM_CARD_BODY_MAX_BYTES), so a re-confirmation card can repeat the
