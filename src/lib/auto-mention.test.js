@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { autoMentions, resolveAtMentions, maskCode } from './auto-mention.js';
+import { autoMentions, resolveAtMentions, maskCode, ROSTER_TIMEOUT_MS } from './auto-mention.js';
 import { sendStructuredMessage, parseStructuredMessage, STRUCTURED_PREFIX } from './send-body.js';
 import { createRunStore } from './activity/run-store.js';
 
@@ -29,11 +29,14 @@ const rosterMap = new Map(roster.map((m) => [m.member_id, m.display_name]));
 
 function deps(res = { data: roster }) {
   const gets = [];
+  const opts = [];
   return {
     gets,
+    opts,
     apiPath: (p) => `/api/v1${p}`,
-    get: async (p) => {
+    get: async (p, _query, o) => {
       gets.push(p);
+      opts.push(o);
       if (res instanceof Error) throw res;
       return res;
     },
@@ -47,6 +50,26 @@ test('resolveAtMentions: names with dots, hyphens and CJK resolve; the longest n
   assert.deepEqual(r.memberIds, [JOURNEYS, NOAH_YANG, VEGA, XIAO_B, NOAH]);
   assert.deepEqual(r.unresolved, []);
   assert.deepEqual(r.ambiguous, []);
+});
+
+test('🔴 resolveAtMentions: the longest name wins when a shorter member name is its prefix (CJK, and a name with a space)', () => {
+  // The shorter name comes first in the roster: without the longest-first
+  // order "@小B同学" would resolve to 小B and "@vega noah" to vega.
+  const cjk = resolveAtMentions('@小B同学 好', new Map([[XIAO_B, '小B'], [NOAH, '小B同学']]));
+  assert.deepEqual(cjk.memberIds, [NOAH]);
+  const spaced = resolveAtMentions('@vega noah ok', new Map([[VEGA, 'vega'], [NOAH_YANG, 'vega noah']]));
+  assert.deepEqual(spaced.memberIds, [NOAH_YANG]);
+});
+
+test('🔴 resolveAtMentions: "@" after "/" or ":" (a URL) and "@scope/name" (an npm package) are not mentions', () => {
+  const r = resolveAtMentions('see https://medium.com/@nova/post and mailto:@noah, then npm i @zylos/cli', new Map([[NOAH, 'nova'], [JOURNEYS, 'zylos'], [NOAH_YANG, 'noah']]));
+  assert.deepEqual(r, { memberIds: [], unresolved: [], ambiguous: [] });
+});
+
+test('🔴 maskCode: a ~~~ fence and an unclosed ``` fence hide their "@" (not only the inline-code rule)', () => {
+  assert.deepEqual(resolveAtMentions('~~~\n@noah\n~~~\n', rosterMap).memberIds, []);
+  assert.deepEqual(resolveAtMentions('look:\n```js\n@noah\nmore', rosterMap).memberIds, []);
+  assert.deepEqual(resolveAtMentions('~~~\nx\n~~~\n@noah', rosterMap).memberIds, [NOAH], 'text after the closing fence is read');
 });
 
 test('resolveAtMentions: a name with a space resolves', () => {
@@ -127,4 +150,43 @@ test('🔴 sendStructuredMessage: "@name" without its mention → the mention is
   await sendStructuredMessage('conv-a', parsed, { ...d, runStore, planFirstReply: () => null });
   assert.equal(posts.length, 1);
   assert.deepEqual(posts[0].body.mentions, [member(NOAH_YANG), member(XIAO_B)]);
+  assert.deepEqual(d.gets, ['/api/v1/conversations/conv-a/members'], 'one roster read, shared with the mention_not_in_text check');
+});
+
+test('🔴 autoMentions: the roster read is bounded (timeoutMs), so a hanging member list cannot hold the send', async () => {
+  const d = deps();
+  await autoMentions('conv-a', ['@noah'], undefined, '[send]', d);
+  assert.deepEqual(d.opts, [{ timeoutMs: ROSTER_TIMEOUT_MS }]);
+  assert.ok(ROSTER_TIMEOUT_MS > 0 && ROSTER_TIMEOUT_MS <= 5000);
+});
+
+test('🔴 sendStructuredMessage: a retry whose roster read fails keeps the first attempt\'s client_msg_id (no duplicate)', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'om-auto-mention-retry-'));
+  fs.writeFileSync(path.join(dir, 'r_0000eeee.json'), JSON.stringify({
+    v: 1, run_id: 'r_0000eeee', org_id: 'org-test', conversation_id: 'conv-a', reply_conversation_id: 'conv-a',
+    created_at: Date.now() - 5000, state: 'active', next_event: 1, dropped: 0, events: [],
+  }));
+  fs.writeFileSync(path.join(dir, 'active.json'), JSON.stringify({ v: 1, by_conversation: { 'conv-a': ['r_0000eeee'] }, gate: { 'org-test': 'open' } }));
+  const runStore = createRunStore({ dir });
+  const posts = [];
+  const send = async (rosterAnswer, fail) => sendStructuredMessage('conv-a', parseStructuredMessage(`${STRUCTURED_PREFIX}${JSON.stringify({ content: '@noah 请看' })}`), {
+    ...deps(rosterAnswer),
+    post: async (p, body) => {
+      posts.push(body);
+      if (fail) throw Object.assign(new Error('upstream 502'), { status: 502 });
+      return { id: `m${posts.length}` };
+    },
+    runStore,
+    planFirstReply: () => null,
+  });
+  // First attempt: the roster answers, the POST's outcome is uncertain (it may have been stored).
+  await assert.rejects(send({ data: roster }, true), /upstream 502/);
+  // The retry: the roster read fails, so no mention is added this time.
+  await send(new Error('roster down'), false);
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts[0].mentions, [member(NOAH)]);
+  assert.equal('mentions' in posts[1], false);
+  assert.ok(posts[0].agent_run, 'a run is attached, so the claim decides the key');
+  assert.equal(posts[1].client_msg_id, posts[0].client_msg_id, 'same message → same key → the server stores one');
 });

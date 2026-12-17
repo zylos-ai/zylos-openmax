@@ -22,11 +22,14 @@
  *   - Never a broadcast: "@所有人" / "@all" / "@所有Agent" … stay plain text
  *     (a broadcast is only ever explicit, see assertMayBroadcast).
  *   - "@" inside inline code, a fenced code block, or right after a letter,
- *     digit or ._%+- (an e-mail address such as a@b.com) is not a mention.
+ *     digit or ._%+- (an e-mail address such as a@b.com) is not a mention;
+ *     nor is one right after "/" or ":" (a URL such as medium.com/@nova) or
+ *     one whose word runs into "/" (an npm scope such as @zylos/cli).
  *   - Explicit mentions are kept as given; a member already in them is not
  *     added again.
- *   - Fail-open: a roster that cannot be read warns and the text is sent with
- *     only its explicit mentions. Nothing here ever blocks a send.
+ *   - Fail-open: a roster that cannot be read (error, or no answer within
+ *     ROSTER_TIMEOUT_MS) warns and the text is sent with only its explicit
+ *     mentions. Nothing here ever blocks a send.
  */
 
 import { rosterOf, ALL_WORD_RE, ALL_AGENTS_WORD_RE, normalizeMentions } from './send-body.js';
@@ -36,6 +39,8 @@ const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 // not initialized yet while this one is evaluated.
 let broadcastAtRe;
 const EMAIL_LOCAL_RE = /[A-Za-z0-9._%+-]/;
+// The roster read is best effort: a hanging GET must not hold the send.
+export const ROSTER_TIMEOUT_MS = 3000;
 
 /** `text` with fenced blocks and inline code spans blanked (same length). */
 export function maskCode(text) {
@@ -61,8 +66,9 @@ export function maskCode(text) {
 function atCandidates(masked) {
   const at = [];
   for (let i = masked.indexOf('@'); i !== -1; i = masked.indexOf('@', i + 1)) {
-    if (i > 0 && EMAIL_LOCAL_RE.test(masked[i - 1])) continue;
+    if (i > 0 && (EMAIL_LOCAL_RE.test(masked[i - 1]) || masked[i - 1] === '/' || masked[i - 1] === ':')) continue;
     if (!/[^\s@]/.test(masked[i + 1] || '')) continue;
+    if (/^[^\s@/]+\//.test(masked.slice(i + 1))) continue;
     broadcastAtRe ||= new RegExp(`(?:${ALL_WORD_RE.source})|(?:${ALL_AGENTS_WORD_RE.source})`, 'iy');
     broadcastAtRe.lastIndex = i;
     if (broadcastAtRe.test(masked)) continue;
@@ -117,10 +123,10 @@ export async function autoMentions(conversationId, texts, explicit, verb, { get,
   if (!wanted.some(Boolean)) return texts.map(() => explicit);
   let roster = null;
   try {
-    roster = rosterOf(await get(apiPath(`/conversations/${conversationId}/members`)));
-    if (!roster) console.warn(`[${verb}] conversation ${conversationId} returned no member list; "@name" sent as plain text, no mention added`);
+    roster = rosterOf(await get(apiPath(`/conversations/${conversationId}/members`), undefined, { timeoutMs: ROSTER_TIMEOUT_MS }));
+    if (!roster) console.warn(`${verb} conversation ${conversationId} returned no member list; "@name" sent as plain text, no mention added`);
   } catch (e) {
-    console.warn(`[${verb}] could not read the members of conversation ${conversationId} (${e.message}); "@name" sent as plain text, no mention added`);
+    console.warn(`${verb} could not read the members of conversation ${conversationId} (${e.message}); "@name" sent as plain text, no mention added`);
   }
   if (!roster) return texts.map(() => explicit);
   const base = normalizeMentions(explicit) || [];
@@ -128,10 +134,10 @@ export async function autoMentions(conversationId, texts, explicit, verb, { get,
     if (!wanted[k]) return explicit;
     const { memberIds, unresolved, ambiguous } = resolveAtMentions(t, roster);
     for (const tok of ambiguous) {
-      console.warn(`[${verb}] ${tok} matches more than one member of conversation ${conversationId}; sent without that mention (mention the member_id explicitly)`);
+      console.warn(`${verb} ${tok} matches more than one member of conversation ${conversationId}; sent without that mention (mention the member_id explicitly)`);
     }
     for (const tok of unresolved) {
-      console.warn(`[${verb}] ${tok} matches no member of conversation ${conversationId}; sent without that mention`);
+      console.warn(`${verb} ${tok} matches no member of conversation ${conversationId}; sent without that mention`);
     }
     const have = new Set(base.filter((m) => m?.type === 'member').map((m) => m.member_id));
     const added = memberIds.filter((id) => !have.has(id)).map((member_id) => ({ type: 'member', member_id }));

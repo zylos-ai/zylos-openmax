@@ -128,16 +128,19 @@ async function sendText(ep, text) {
   const chunks = splitMessage(text);
   // Each chunk's "@name" tokens become its mentions when they name exactly one
   // member of the conversation (src/lib/auto-mention.js; never blocks the send).
-  const mentions = await autoMentions(convId, chunks, undefined, '[send]', { get: (p) => get(p), apiPath });
+  const mentions = await autoMentions(convId, chunks, undefined, '[send]', { get: (p, q, o) => get(p, q, o), apiPath });
   // Agent activity: the run this reply answers, if any (null when the feature
   // is off or no run is registered for the conversation). The first chunk
   // carries the full agent_run, later chunks the reference form.
   const bodies = chunks.map((chunk, i) => buildTextBody({ text: chunk, mentions: mentions[i], replyTo: ep.replyTo, first: i === 0 }));
   // Retry hash = the first chunk's whole semantic body (text, parent_id,
   // mentions, type), so a resend that changes any of them never reuses the
-  // first attempt's client_msg_id. See semanticBodyHash.
+  // first attempt's client_msg_id. See semanticBodyHash. It is taken without
+  // the mentions added from the roster: they may differ between attempts (a
+  // roster read that failed on one), and a retry of a delivered message must
+  // keep its client_msg_id.
   const plan = bodies.length
-    ? planReplyMetadata({ convId, sourceMessageId: ep.sourceMessageId, kind: 'text', bodyHash: () => semanticBodyHash(bodies[0]), newKey: newClientMsgId })
+    ? planReplyMetadata({ convId, sourceMessageId: ep.sourceMessageId, kind: 'text', bodyHash: () => semanticBodyHash(buildTextBody({ text: chunks[0], replyTo: ep.replyTo, first: true })), newKey: newClientMsgId })
     : null;
   // Skills used this turn (OPENM-1396): the turn's first delivered reply is
   // recorded (its first chunk's message id) for the turn-end report to
@@ -411,7 +414,7 @@ async function main() {
         post: authRetryPost('[STRUCTURED]'),
         // The broadcast gate's can_mention_all lookup: same org as the POST
         // (COCO_ORG_ID is resolved above).
-        get: (p) => get(p),
+        get: (p, q, o) => get(p, q, o),
         apiPath,
         replyTo: ep.replyTo,
         sourceMessageId: ep.sourceMessageId,
