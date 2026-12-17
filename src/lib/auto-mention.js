@@ -74,7 +74,10 @@ function atCandidates(masked) {
   const at = [];
   for (let i = masked.indexOf('@'); i !== -1; i = masked.indexOf('@', i + 1)) {
     if (i > 0 && EMAIL_LOCAL_RE.test(masked[i - 1])) continue;
-    if (i > 0 && (masked[i - 1] === '/' || masked[i - 1] === ':') && LINK_RUN_RE.test(masked.slice(0, i).match(/\S*$/)[0])) continue;
+    if (i > 0 && (masked[i - 1] === '/' || masked[i - 1] === ':')) {
+      const run = masked.slice(0, i).match(/\S*$/)[0];
+      if (!run.startsWith('@') && LINK_RUN_RE.test(run)) continue;
+    }
     if (!/[^\s@]/.test(masked[i + 1] || '')) continue;
     if (NPM_SCOPE_RE.test(masked.slice(i))) continue;
     broadcastAtRe ||= new RegExp(`(?:${ALL_WORD_RE.source})|(?:${ALL_AGENTS_WORD_RE.source})`, 'iy');

@@ -83,6 +83,22 @@ test('🔴 resolveAtMentions: "@" next to "/" or ":" outside a link or package s
   assert.deepEqual(resolveAtMentions('@Lidar:看', lidarNova).memberIds, [VEGA]);
 });
 
+test('🔴 resolveAtMentions: a dotted member name before "/" is not a link, so the next mention is kept', () => {
+  const r = resolveAtMentions('@noah.yang/@nova 看下', new Map([...rosterMap, [VEGA, 'nova']]));
+  assert.deepEqual(r.memberIds, [NOAH_YANG, VEGA]);
+  assert.deepEqual(r.unresolved, []);
+});
+
+test('🔴 resolveAtMentions: each part of the link / scope rule is pinned (only "/" or ":" before "@", lower-case scope, last run only)', () => {
+  const lidarNova = new Map([[NOAH, 'nova'], [VEGA, 'Lidar']]);
+  // a host.tld-looking run counts only when "/" or ":" sits right before the "@"
+  assert.deepEqual(resolveAtMentions('已更新docs.md，@nova 请看', lidarNova).memberIds, [NOAH]);
+  // an npm scope is lower-case; "@nova/Lidar" is not a package
+  assert.deepEqual(resolveAtMentions('@nova/Lidar 看下', lidarNova).memberIds, [NOAH]);
+  // only the run right before the "@" is checked, not an earlier link
+  assert.deepEqual(resolveAtMentions('见 https://x.com 后 a/b/@nova', lidarNova).memberIds, [NOAH]);
+});
+
 test('🔴 autoMentions: an unknown "@name" next to "/" or ":" is a candidate, so it warns (not dropped silently)', async (t) => {
   const warn = t.mock.method(console, 'warn', () => {});
   const d = deps();
