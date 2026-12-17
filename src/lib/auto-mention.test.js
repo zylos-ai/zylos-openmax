@@ -61,9 +61,37 @@ test('🔴 resolveAtMentions: the longest name wins when a shorter member name i
   assert.deepEqual(spaced.memberIds, [NOAH_YANG]);
 });
 
-test('🔴 resolveAtMentions: "@" after "/" or ":" (a URL) and "@scope/name" (an npm package) are not mentions', () => {
-  const r = resolveAtMentions('see https://medium.com/@nova/post and mailto:@noah, then npm i @zylos/cli', new Map([[NOAH, 'nova'], [JOURNEYS, 'zylos'], [NOAH_YANG, 'noah']]));
+test('🔴 resolveAtMentions: "@" after "/" or ":" in a link and "@scope/name" (an npm package) are not mentions', () => {
+  const r = resolveAtMentions('see https://medium.com/@nova/post and ftp://files/@noah, then npm i @zylos/cli', new Map([[NOAH, 'nova'], [JOURNEYS, 'zylos'], [NOAH_YANG, 'noah']]));
   assert.deepEqual(r, { memberIds: [], unresolved: [], ambiguous: [] });
+  const lidarNova = new Map([[NOAH, 'nova'], [VEGA, 'Lidar']]);
+  for (const text of ['medium.com/@nova/post', 'github.com/@nova', 'npm i @zylos/cli', 'https://medium.com/@Lidar', 'x.com:@nova', '@nova/lidar']) {
+    assert.deepEqual(resolveAtMentions(text, new Map([...lidarNova, [JOURNEYS, 'zylos']])), { memberIds: [], unresolved: [], ambiguous: [] }, text);
+  }
+  assert.deepEqual(resolveAtMentions('http://x.com/@nova 和 @Lidar', lidarNova).memberIds, [VEGA], 'only the @ outside the link');
+});
+
+test('🔴 resolveAtMentions: "@" next to "/" or ":" outside a link or package scope is still a mention', () => {
+  const xiao = new Map([[XIAO_B, '小B'], [SAM_1, '小C']]);
+  const lidarNova = new Map([[NOAH, 'nova'], [VEGA, 'Lidar']]);
+  assert.deepEqual(resolveAtMentions('@小B/@小C 看下', xiao).memberIds, [XIAO_B, SAM_1]);
+  assert.deepEqual(resolveAtMentions('@nova/@Lidar 请看', lidarNova).memberIds, [NOAH, VEGA]);
+  assert.deepEqual(resolveAtMentions('@小B/小C', xiao).memberIds, [XIAO_B]);
+  for (const text of ['cc:@nova', '回复:@nova', 'a/b/@nova', '回复：@nova', '@nova: 好']) {
+    assert.deepEqual(resolveAtMentions(text, lidarNova).memberIds, [NOAH], text);
+  }
+  assert.deepEqual(resolveAtMentions('@Lidar:看', lidarNova).memberIds, [VEGA]);
+});
+
+test('🔴 autoMentions: an unknown "@name" next to "/" or ":" is a candidate, so it warns (not dropped silently)', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const d = deps();
+  const [m] = await autoMentions('conv-a', ['cc:@nobody / @ghost/@noah'], undefined, '[send]', d);
+  assert.deepEqual(m, [{ type: 'member', member_id: NOAH }]);
+  assert.equal(d.gets.length, 1);
+  const msgs = warn.mock.calls.map((c) => c.arguments[0]).join('\n');
+  assert.match(msgs, /@nobody matches no member/);
+  assert.match(msgs, /@ghost\/ matches no member/);
 });
 
 test('🔴 maskCode: a ~~~ fence and an unclosed ``` fence hide their "@" (not only the inline-code rule)', () => {

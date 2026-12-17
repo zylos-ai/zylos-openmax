@@ -23,8 +23,10 @@
  *     (a broadcast is only ever explicit, see assertMayBroadcast).
  *   - "@" inside inline code, a fenced code block, or right after a letter,
  *     digit or ._%+- (an e-mail address such as a@b.com) is not a mention;
- *     nor is one right after "/" or ":" (a URL such as medium.com/@nova) or
- *     one whose word runs into "/" (an npm scope such as @zylos/cli).
+ *     nor is one right after "/" or ":" in a link (a run holding "://" or a
+ *     host.tld, such as medium.com/@nova), or an npm scope (lower-case
+ *     "@scope/name", such as @zylos/cli). "@小B/@小C", "cc:@nova" and
+ *     "a/b/@nova" are mentions.
  *   - Explicit mentions are kept as given; a member already in them is not
  *     added again.
  *   - Fail-open: a roster that cannot be read (error, or no answer within
@@ -39,6 +41,11 @@ const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 // not initialized yet while this one is evaluated.
 let broadcastAtRe;
 const EMAIL_LOCAL_RE = /[A-Za-z0-9._%+-]/;
+// The text run before an "@" that follows "/" or ":" is a link when it holds
+// "://" or a host.tld ("medium.com/@nova"); "a/b/@nova", "cc:@nova" are not.
+const LINK_RUN_RE = /:\/\/|[A-Za-z0-9-]\.[A-Za-z]{2,}/;
+// An npm scope ("@zylos/cli"). All-lowercase "@nova/lidar" also reads as one.
+const NPM_SCOPE_RE = /^@[a-z0-9][a-z0-9._~-]*\/[a-z0-9]/;
 // The roster read is best effort: a hanging GET must not hold the send.
 export const ROSTER_TIMEOUT_MS = 3000;
 
@@ -66,9 +73,10 @@ export function maskCode(text) {
 function atCandidates(masked) {
   const at = [];
   for (let i = masked.indexOf('@'); i !== -1; i = masked.indexOf('@', i + 1)) {
-    if (i > 0 && (EMAIL_LOCAL_RE.test(masked[i - 1]) || masked[i - 1] === '/' || masked[i - 1] === ':')) continue;
+    if (i > 0 && EMAIL_LOCAL_RE.test(masked[i - 1])) continue;
+    if (i > 0 && (masked[i - 1] === '/' || masked[i - 1] === ':') && LINK_RUN_RE.test(masked.slice(0, i).match(/\S*$/)[0])) continue;
     if (!/[^\s@]/.test(masked[i + 1] || '')) continue;
-    if (/^[^\s@/]+\//.test(masked.slice(i + 1))) continue;
+    if (NPM_SCOPE_RE.test(masked.slice(i))) continue;
     broadcastAtRe ||= new RegExp(`(?:${ALL_WORD_RE.source})|(?:${ALL_AGENTS_WORD_RE.source})`, 'iy');
     broadcastAtRe.lastIndex = i;
     if (broadcastAtRe.test(masked)) continue;
