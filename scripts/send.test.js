@@ -205,14 +205,17 @@ test('an upload failure after an earlier success prevents the message POST', asy
   assert.deepEqual(messages, []);
 });
 
-test('send.js sends `@name` in text as plain text: no mentions on any chunk (explicit mentions only, via [STRUCTURED])', async () => {
+test('send.js attaches the mention of a plain-text `@name` to its own chunk; unknown names and broadcasts stay plain text', async () => {
   const conv = 'conv-send-350';
-  const message = `@luna.coco please read\n\n${'a'.repeat(2500)}\n\n${'b'.repeat(2500)} @所有人`;
+  const message = `@luna.coco please read\n\n${'a'.repeat(2500)}\n\n${'b'.repeat(2500)} @所有人 @nobody \`@luna.coco\``;
 
-  const { server, posts, port } = await startCaptureServer();
+  // startDispatchServer serves the roster (luna.coco = LUNA_ID) on GET .../members.
+  const { server, posts, port } = await startDispatchServer();
+  let stderr;
   try {
-    const { code, stderr } = await runSend(port, conv, message);
-    assert.equal(code, 0, stderr);
+    const r = await runSend(port, conv, message);
+    assert.equal(r.code, 0, r.stderr);
+    stderr = r.stderr;
   } finally {
     server.close();
   }
@@ -220,9 +223,11 @@ test('send.js sends `@name` in text as plain text: no mentions on any chunk (exp
   const sends = posts.filter((p) => p.url === `/api/v1/conversations/${conv}/messages`);
   assert.ok(sends.length > 1, `expected a split message, got ${sends.length} POST(s)`);
   assert.ok(sends[0].body.content.body.text.startsWith('@luna.coco please read'), 'text unchanged');
-  for (const { body } of sends) {
-    assert.equal('mentions' in body, false);
+  assert.deepEqual(sends[0].body.mentions, [{ type: 'member', member_id: LUNA_ID }]);
+  for (const { body } of sends.slice(1)) {
+    assert.equal('mentions' in body, false, 'no broadcast, no unknown name, nothing from inline code');
   }
+  assert.match(stderr, /@nobody matches no member of conversation conv-send-350/);
 });
 
 // ── agent activity: agent_run (top-level) on replies ──────────────────────────

@@ -42,6 +42,7 @@ import { looksLikeMarkdown } from './message.js';
 import { attachRunMetadata, postWithRunMetadata, semanticBodyHash } from './activity/reply.js';
 import { planFirstReply } from './activity/skills-used.js';
 import { SOURCE_MESSAGE_ID_RE } from './activity/constants.js';
+import { autoMentions } from './auto-mention.js';
 
 export function ensureClientMsgId(id) {
   return id || `cmsg_${randomUUID()}`;
@@ -190,8 +191,8 @@ export async function assertMayBroadcast(params, mentions, verb, { get, apiPath 
 // not in the roster) the text must still contain at least one "@". The text
 // is never changed: a missing "@name" fails the send, it is not inserted.
 // The text checked is content.body.text plus fallback_text.
-const ALL_WORD_RE = /@(?:所有人|(?:everyone|all(?![\s_-]*agents?))(?![A-Za-z0-9_-]))/i;
-const ALL_AGENTS_WORD_RE = /@(?:所有\s*agents?|all[\s_-]*agents?)(?![A-Za-z0-9_-])/i;
+export const ALL_WORD_RE = /@(?:所有人|(?:everyone|all(?![\s_-]*agents?))(?![A-Za-z0-9_-]))/i;
+export const ALL_AGENTS_WORD_RE = /@(?:所有\s*agents?|all[\s_-]*agents?)(?![A-Za-z0-9_-])/i;
 
 function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -214,7 +215,7 @@ export function mentionVisibleText(body) {
   return parts.join('\n');
 }
 
-function rosterOf(res) {
+export function rosterOf(res) {
   const list = Array.isArray(res) ? res
     : Array.isArray(res?.data) ? res.data
     : Array.isArray(res?.members) ? res.members
@@ -593,11 +594,18 @@ export async function sendStructuredMessage(conversationId, parsed, deps) {
     ...(deps.replyTo ? { replyTo: deps.replyTo } : {}),
   };
   const body = buildSendBody(params, parsed.extras, '[STRUCTURED]');
+  // The roster is read at most once per send, by whichever check needs it first.
+  const reads = new Map();
+  const checkDeps = { ...deps, get: (p) => { if (!reads.has(p)) reads.set(p, deps.get(p)); return reads.get(p); } };
+  // An "@name" in the text whose member is not in `mentions` gets its mention
+  // added (src/lib/auto-mention.js; never blocks the send).
+  const [mentions] = await autoMentions(conversationId, [mentionVisibleText(body)], body.mentions, '[STRUCTURED]', checkDeps);
+  if (mentions !== body.mentions) body.mentions = mentions;
   // An explicit broadcast is checked against can_mention_all before any run
   // claim or send (see assertMayBroadcast).
   await assertMayBroadcast(params, body.mentions, '[STRUCTURED]', deps);
   // Every mention must show as "@name" in the text (see assertMentionsInText).
-  await assertMentionsInText(conversationId, body.mentions, mentionVisibleText(body), '[STRUCTURED]', deps);
+  await assertMentionsInText(conversationId, body.mentions, mentionVisibleText(body), '[STRUCTURED]', checkDeps);
   const plan = attachRunMetadata({
     convId: conversationId,
     sourceMessageId: deps.sourceMessageId ?? null,
