@@ -6,7 +6,7 @@
  *   cws-comm pushes a WS `system` frame
  *     { event: "agent.im_owner_notice",
  *       data: { org_id, agent_member_id, event_id, kind, text, occurred_at } }
- *   (any `report_token` in data is ignored — there is no report-back to cws-core).
+ *   (any `report_token` in data is ignored).
  *   (no conversation / message — the v1 system-DM carrier was dropped). The
  *   frame path never runs the credit-arrears gate, so notices still go out
  *   while the org is LLM-suspended (that is exactly the org_credits_exhausted case).
@@ -16,7 +16,7 @@
  *   2. Dedup by event_id (small bounded persisted set).
  *   3. Resolve the "latest owner DM endpoint" and send `text` through
  *      `c4-send.js <channel> <endpoint>` (body on stdin).
- *   4. No owner DM address → log and do nothing. Nothing is reported back.
+ *   4. Report final credit cap notice results. Other notice kinds are local only.
  *
  * Owner-DM endpoint cache. Every inbound IM message is written by its channel
  * component to C4 sqlite (`conversations`, direction='in'). We read that table
@@ -558,7 +558,7 @@ export async function refreshOwnerEndpoint({
  * Persisted per-event_id state. An id is "done" once it was sent (or is
  * unrecoverable); until then each delivery counts one attempt, so a failed
  * send is retried on a later delivery of the same event, up to MAX_ATTEMPTS.
- * File: { done: [ids], attempts: { id: n } } (legacy: plain array of done ids).
+ * File: { done, attempts, lastFailure, pendingReports } (legacy: array of done ids).
  */
 export function createDedup({ file = DEFAULT_DEDUP_FILE, max = DEDUP_MAX } = {}) {
   const loaded = readJson(file);
@@ -567,23 +567,52 @@ export function createDedup({ file = DEFAULT_DEDUP_FILE, max = DEDUP_MAX } = {})
   const done = new Set(doneList);
   const attempts = new Map(Object.entries(loaded && !Array.isArray(loaded) && typeof loaded.attempts === 'object' && loaded.attempts ? loaded.attempts : {})
     .filter(([, n]) => Number.isInteger(n) && n > 0).slice(-max));
+  const lastFailure = new Map(Object.entries(loaded?.lastFailure || {}).filter(
+    ([id, status]) => attempts.has(id) && (status === 'failed' || status === 'no_address'),
+  ));
+  const pendingReports = new Map(Object.entries(loaded?.pendingReports || {}));
   const persist = () => {
-    try { writeJsonAtomic(file, { done: doneList, attempts: Object.fromEntries(attempts) }); } catch {}
+    try {
+      writeJsonAtomic(file, {
+        done: doneList, attempts: Object.fromEntries(attempts),
+        lastFailure: Object.fromEntries(lastFailure), pendingReports: Object.fromEntries(pendingReports),
+      });
+    } catch {}
   };
   return {
     has: (id) => done.has(id),
     attempts: (id) => attempts.get(id) || 0,
+    lastFailure: (id) => lastFailure.get(id),
+    rememberFailure(id, status) {
+      lastFailure.set(id, status);
+      persist();
+    },
+    pendingReports: () => [...pendingReports.values()],
+    updateReport(report) {
+      pendingReports.set(report.eventId, report);
+      persist();
+    },
+    removeReport(id) {
+      pendingReports.delete(id);
+      persist();
+    },
     /** Count one attempt; returns the new count. */
     attempt(id) {
       const n = (attempts.get(id) || 0) + 1;
       attempts.delete(id);
       attempts.set(id, n);
-      while (attempts.size > max) attempts.delete(attempts.keys().next().value);
+      while (attempts.size > max) {
+        const oldest = attempts.keys().next().value;
+        attempts.delete(oldest);
+        lastFailure.delete(oldest);
+      }
       persist();
       return n;
     },
-    add(id) {
+    add(id, report) {
       attempts.delete(id);
+      lastFailure.delete(id);
+      if (report) pendingReports.set(id, report);
       if (!done.has(id)) {
         done.add(id);
         doneList.push(id);
@@ -647,6 +676,8 @@ async function sendSandboxNotice(text, postHost) {
  */
 export async function handleImOwnerNotice(se, {
   dedup,
+  resultReporter,
+  selfMemberId,
   sandboxed = isSandboxed(),
   postHost = postSandboxHost,
   resolveEndpoint = () => refreshOwnerEndpoint(),
@@ -671,8 +702,13 @@ export async function handleImOwnerNotice(se, {
     log(`[im-owner-notice] event_id=${eventId} already in flight, skipped`);
     return 'in_flight';
   }
+  const finish = (status, lastFailure) => {
+    const report = resultReporter?.prepare(se, selfMemberId, status, lastFailure);
+    dedup?.add(eventId, report);
+    if (report) resultReporter.schedule(report);
+  };
   if (!text) {
-    dedup?.add(eventId);
+    finish('invalid');
     warn(`[im-owner-notice] event_id=${eventId} empty text, ignored`);
     return 'invalid';
   }
@@ -686,7 +722,7 @@ export async function handleImOwnerNotice(se, {
         return 'duplicate';
       }
       if (dedup && dedup.attempts(eventId) >= maxAttempts) {
-        dedup.add(eventId);
+        finish('gave_up', dedup.lastFailure?.(eventId));
         inFlight.delete(eventId);
         warn(`[im-owner-notice] event_id=${eventId} status=gave_up after ${maxAttempts} attempts`);
         return 'gave_up';
@@ -711,17 +747,18 @@ export async function handleImOwnerNotice(se, {
       log(`[im-owner-notice] event_id=${eventId} kind=${se.kind || '?'} status=${status} attempt=${attempt}/${maxAttempts}` +
         (target ? ` channel=${target.channel}` : ''));
       if (status === 'sent' || status === 'unknown' || status === 'unsupported' || status === 'forbidden' || status === 'invalid') {
-        dedup?.add(eventId);
+        finish(status);
         inFlight.delete(eventId);
         if (status !== 'sent') {
           const hint = status === 'unsupported' ? ' (upgrade Core to enable sandbox owner notices)' : '';
           warn(`[im-owner-notice] event_id=${eventId} status=${status}${hint}`);
         }
       } else if (attempt < maxAttempts) {
+        if (resultReporter?.tracks(se)) dedup?.rememberFailure(eventId, status);
         const delay = retryDelaysMs[Math.min(attempt - 1, retryDelaysMs.length - 1)] ?? 0;
         setTimer(run, delay);
       } else {
-        dedup?.add(eventId);
+        finish('gave_up', status);
         inFlight.delete(eventId);
         warn(`[im-owner-notice] event_id=${eventId} status=gave_up after ${attempt} attempts (last=${status})`);
       }
