@@ -558,7 +558,7 @@ export async function refreshOwnerEndpoint({
  * Persisted per-event_id state. An id is "done" once it was sent (or is
  * unrecoverable); until then each delivery counts one attempt, so a failed
  * send is retried on a later delivery of the same event, up to MAX_ATTEMPTS.
- * File: { done, attempts, lastFailure, pendingReports } (legacy: array of done ids).
+ * File: { done, attempts, pendingReports } (legacy: array of done ids).
  */
 export function createDedup({ file = DEFAULT_DEDUP_FILE, max = DEDUP_MAX } = {}) {
   const loaded = readJson(file);
@@ -567,26 +567,18 @@ export function createDedup({ file = DEFAULT_DEDUP_FILE, max = DEDUP_MAX } = {})
   const done = new Set(doneList);
   const attempts = new Map(Object.entries(loaded && !Array.isArray(loaded) && typeof loaded.attempts === 'object' && loaded.attempts ? loaded.attempts : {})
     .filter(([, n]) => Number.isInteger(n) && n > 0).slice(-max));
-  const lastFailure = new Map(Object.entries(loaded?.lastFailure || {}).filter(
-    ([id, status]) => attempts.has(id) && (status === 'failed' || status === 'no_address'),
-  ));
   const pendingReports = new Map(Object.entries(loaded?.pendingReports || {}));
   const persist = () => {
     try {
       writeJsonAtomic(file, {
         done: doneList, attempts: Object.fromEntries(attempts),
-        lastFailure: Object.fromEntries(lastFailure), pendingReports: Object.fromEntries(pendingReports),
+        pendingReports: Object.fromEntries(pendingReports),
       });
     } catch {}
   };
   return {
     has: (id) => done.has(id),
     attempts: (id) => attempts.get(id) || 0,
-    lastFailure: (id) => lastFailure.get(id),
-    rememberFailure(id, status) {
-      lastFailure.set(id, status);
-      persist();
-    },
     pendingReports: () => [...pendingReports.values()],
     updateReport(report) {
       pendingReports.set(report.eventId, report);
@@ -601,17 +593,12 @@ export function createDedup({ file = DEFAULT_DEDUP_FILE, max = DEDUP_MAX } = {})
       const n = (attempts.get(id) || 0) + 1;
       attempts.delete(id);
       attempts.set(id, n);
-      while (attempts.size > max) {
-        const oldest = attempts.keys().next().value;
-        attempts.delete(oldest);
-        lastFailure.delete(oldest);
-      }
+      while (attempts.size > max) attempts.delete(attempts.keys().next().value);
       persist();
       return n;
     },
     add(id, report) {
       attempts.delete(id);
-      lastFailure.delete(id);
       if (report) pendingReports.set(id, report);
       if (!done.has(id)) {
         done.add(id);
@@ -722,7 +709,7 @@ export async function handleImOwnerNotice(se, {
         return 'duplicate';
       }
       if (dedup && dedup.attempts(eventId) >= maxAttempts) {
-        finish('gave_up', dedup.lastFailure?.(eventId));
+        finish('gave_up');
         inFlight.delete(eventId);
         warn(`[im-owner-notice] event_id=${eventId} status=gave_up after ${maxAttempts} attempts`);
         return 'gave_up';
@@ -754,7 +741,6 @@ export async function handleImOwnerNotice(se, {
           warn(`[im-owner-notice] event_id=${eventId} status=${status}${hint}`);
         }
       } else if (attempt < maxAttempts) {
-        if (resultReporter?.tracks(se)) dedup?.rememberFailure(eventId, status);
         const delay = retryDelaysMs[Math.min(attempt - 1, retryDelaysMs.length - 1)] ?? 0;
         setTimer(run, delay);
       } else {

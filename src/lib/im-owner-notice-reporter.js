@@ -14,9 +14,9 @@ export function prepareImOwnerNoticeReport(notice, selfMemberId, outcome, lastFa
   if (TERMINAL_ERRORS.has(outcome)) {
     status = 'failed';
     reason = outcome;
-  } else if (outcome === 'gave_up' && (lastFailure === 'failed' || lastFailure === 'no_address')) {
+  } else if (outcome === 'gave_up') {
     status = 'failed';
-    reason = `gave_up:${lastFailure}`;
+    reason = lastFailure ? `gave_up:${lastFailure}` : 'gave_up';
   } else if (outcome !== 'sent' && outcome !== 'unknown') {
     return null;
   }
@@ -65,7 +65,6 @@ export function createImOwnerNoticeReporter({
 
   return {
     prepare: prepareImOwnerNoticeReport,
-    tracks,
     schedule,
     resume(orgs) {
       for (const report of dedup.pendingReports()) {

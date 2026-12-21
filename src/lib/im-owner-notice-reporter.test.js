@@ -16,6 +16,7 @@ test('credit cap reports map only supported final outcomes', () => {
     ['forbidden', undefined, 'failed', 'forbidden'],
     ['invalid', undefined, 'failed', 'invalid'],
     ['unsupported', undefined, 'failed', 'unsupported'],
+    ['gave_up', undefined, 'failed', 'gave_up'],
     ['gave_up', 'failed', 'failed', 'gave_up:failed'],
     ['gave_up', 'no_address', 'failed', 'gave_up:no_address'],
   ];
@@ -24,7 +25,7 @@ test('credit cap reports map only supported final outcomes', () => {
     assert.equal(report.status, status);
     assert.equal(report.reason, reason);
   }
-  for (const outcome of ['duplicate', 'in_flight', 'failed', 'no_address', 'gave_up', 'exception']) {
+  for (const outcome of ['duplicate', 'in_flight', 'failed', 'no_address', 'exception']) {
     assert.equal(prepareImOwnerNoticeReport(notice, 'self', outcome), null);
   }
   for (const changes of [{ event_id: '' }, { kind: 'org_credits_exhausted' }, { kind: 'disk_warning' }]) {
@@ -86,8 +87,8 @@ test('retry is persisted and resumed once when the reporter restarts', async t =
   assert.equal(queue.open().dedup.has('event'), true);
 });
 
-for (const status of [400, 403, 404]) {
-  test(`HTTP ${status} stops reporting after one request`, async t => {
+test('permanent HTTP failures stop reporting after one request', async t => {
+  for (const status of [400, 403, 404]) {
     const queue = queueFixture(t);
     const { dedup, reporter } = queue.open(() => { throw Object.assign(new Error('rejected'), { status }); });
     const report = reporter.prepare(notice, 'self', 'unknown');
@@ -98,8 +99,8 @@ for (const status of [400, 403, 404]) {
     assert.equal(queue.warnings.length, 1);
     assert.equal(queue.timers.length, 0);
     assert.deepEqual(dedup.pendingReports(), []);
-  });
-}
+  }
+});
 
 test('local send failures only report after the last attempt and duplicates skip', async t => {
   const queue = queueFixture(t);
@@ -134,4 +135,18 @@ test('a passing report error has three attempts, spaced at 30 seconds and two mi
   assert.equal(queue.calls.length, 3);
   assert.equal(queue.timers.length, 0);
   assert.deepEqual(dedup.pendingReports(), []);
+});
+
+test('a previously exhausted attempt count reports give-up without sending again', async t => {
+  const queue = queueFixture(t);
+  const { dedup: previous } = queue.open();
+  for (let i = 0; i < 3; i++) previous.attempt(notice.event_id);
+  const { dedup, reporter } = queue.open();
+  const outcome = await handleImOwnerNotice(notice, {
+    dedup, resultReporter: reporter, selfMemberId: 'self', sandboxed: true,
+    postHost: () => assert.fail('exhausted notices must not be sent again'),
+  });
+  assert.equal(outcome, 'gave_up');
+  await queue.runTimer(0);
+  assert.deepEqual(queue.calls[0][2], { event_id: 'event', status: 'failed', reason: 'gave_up' });
 });
