@@ -150,3 +150,30 @@ test('a previously exhausted attempt count reports give-up without sending again
   await queue.runTimer(0);
   assert.deepEqual(queue.calls[0][2], { event_id: 'event', status: 'failed', reason: 'gave_up' });
 });
+
+test('resume only schedules reports belonging to the current organization member', async t => {
+  const queue = queueFixture(t);
+  const first = queue.open();
+  const matching = first.reporter.prepare(notice, 'self', 'sent');
+  const mismatched = first.reporter.prepare({ ...notice, event_id: 'other-event' }, 'other-member', 'sent');
+  first.dedup.add(matching.eventId, matching);
+  first.dedup.add(mismatched.eventId, mismatched);
+  const restarted = queue.open();
+  restarted.reporter.resume(orgs);
+  assert.equal(queue.timers.length, 1);
+  await queue.runTimer(0);
+  assert.equal(queue.calls.length, 1);
+  assert.equal(queue.calls[0][1], '/api/v1/agents/self/agent-notice-results');
+  assert.deepEqual(restarted.dedup.pendingReports(), [mismatched]);
+});
+
+test('a report persisted with the completed event survives restart before its first POST', t => {
+  const queue = queueFixture(t);
+  const first = queue.open();
+  const report = first.reporter.prepare(notice, 'self', 'sent');
+  first.dedup.add(report.eventId, report);
+  const restarted = queue.open();
+  assert.equal(restarted.dedup.has(report.eventId), true);
+  assert.deepEqual(restarted.dedup.pendingReports(), [report]);
+  assert.equal(queue.calls.length, 0);
+});
