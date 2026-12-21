@@ -800,9 +800,9 @@ by that conversation's thread ([Session Groups](session-groups.md)).
 
 **`expiresIn` (optional, question cards only).** How long the card stays
 answerable: `"90m"`, `"2h"`, `"1d"` (a whole number of minutes, hours or
-days), sent as `expires_in_minutes`. The server takes 10 minutes to 30 days
-and refuses anything else with the reason; without it the card gets the
-server's default (30 days). The plugin checks only the format. A display card
+days), sent as `expires_in_minutes`. A value that is malformed or outside
+10 minutes to 30 days fails before anything is sent, with the range in the
+error; without it the card gets the server's default (30 days). A display card
 takes none. The send records the `expires_at` the server returns as the
 pending record's `expiresAt`. The same key works on `comm.ask`,
 `comm.ask_card` and forms; when to set it is in [Reply Cards](reply-cards.md)

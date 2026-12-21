@@ -282,19 +282,27 @@ function cardContent(params) {
  * `clientMsgId` and pass the same one back.
  */
 const EXPIRES_IN_MINUTES_PER_UNIT = { m: 1, h: 60, d: 24 * 60 };
+const EXPIRES_IN_MIN_MINUTES = 10;
+const EXPIRES_IN_MAX_MINUTES = 30 * 24 * 60;
+const EXPIRES_IN_RANGE = 'between 10 minutes and 30 days';
 
 /**
  * `expiresIn` ("90m", "2h", "1d": a whole number and one unit) as the
- * `expires_in_minutes` the endpoint takes. Only the format is checked here:
- * the allowed range is the server's to enforce, and it refuses a value
- * outside it by name, so a second bound here could only drift from it.
+ * `expires_in_minutes` the endpoint takes. A malformed or out-of-range value
+ * fails here, before anything is sent, with the range in the message. The
+ * bounds repeat the platform's (10 minutes to 30 days), which refuses a value
+ * outside them too and never clamps it.
  */
 export function expiresInMinutes(value) {
   const m = typeof value === 'string' ? /^\s*([1-9][0-9]*)\s*([mhd])\s*$/i.exec(value) : null;
   if (!m) {
-    throw new InteractionRequestError('expiresIn', 'must be a duration like "90m", "2h" or "1d" (a whole number of minutes, hours or days)');
+    throw new InteractionRequestError('expiresIn', `must be a duration like "90m", "2h" or "1d" (a whole number of minutes, hours or days), ${EXPIRES_IN_RANGE}`);
   }
-  return Number(m[1]) * EXPIRES_IN_MINUTES_PER_UNIT[m[2].toLowerCase()];
+  const minutes = Number(m[1]) * EXPIRES_IN_MINUTES_PER_UNIT[m[2].toLowerCase()];
+  if (minutes < EXPIRES_IN_MIN_MINUTES || minutes > EXPIRES_IN_MAX_MINUTES) {
+    throw new InteractionRequestError('expiresIn', `must be ${EXPIRES_IN_RANGE}, got ${m[1]}${m[2].toLowerCase()}`);
+  }
+  return minutes;
 }
 
 /** Set `expires_in_minutes` on a request when the card declared `expiresIn`. */

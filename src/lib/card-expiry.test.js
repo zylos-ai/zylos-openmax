@@ -31,6 +31,13 @@ test('expiresIn goes out as expires_in_minutes on choice and form cards; a bad d
   for (const bad of ['1.5h', '0m', '2w', 90, 'tomorrow']) {
     assert.throws(() => buildChoiceRequest({ ...choice, expiresIn: bad }), (e) => e instanceof InteractionRequestError && e.field === 'expiresIn', String(bad));
   }
+  // The range is checked before anything is sent, and the message states it.
+  for (const bad of ['9m', '31d', '43201m', '1000d']) {
+    assert.throws(() => buildChoiceRequest({ ...choice, expiresIn: bad }), (e) => e.field === 'expiresIn' && /10 minutes and 30 days/.test(e.message), bad);
+  }
+  assert.throws(() => buildChoiceRequest({ ...choice, expiresIn: 'tomorrow' }), (e) => /10 minutes and 30 days/.test(e.message));
+  assert.equal(buildChoiceRequest({ ...choice, expiresIn: '10m' }).expires_in_minutes, 10);
+  assert.equal(buildChoiceRequest({ ...choice, expiresIn: '30d' }).expires_in_minutes, 43200);
   // A display card has nothing to answer, so nothing to expire.
   assert.throws(() => buildDisplayRequest({ title: 't', text: 'x', expiresIn: '2h' }), (e) => e.field === 'expiresIn');
 });
