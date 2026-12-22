@@ -803,7 +803,8 @@ answerable: `"90m"`, `"2h"`, `"1d"` (a whole number of minutes, hours or
 days), sent as `expires_in_minutes`. A value that is malformed or outside
 10 minutes to 30 days fails before anything is sent, with the range in the
 error; without it the card gets the server's default (30 days). A display card
-takes none. The send records the `expires_at` the server returns as the
+(and `comm.send_card`) takes none. A change made on the card afterwards can be no
+earlier than 10 minutes from now. The send records the `expires_at` the server returns as the
 pending record's `expiresAt`. The same key works on `comm.ask`,
 `comm.ask_card` and forms; when to set it is in [Reply Cards](reply-cards.md)
 ("Card expiry").
@@ -1128,7 +1129,8 @@ belongs to a group.
 where a card that expired without any receipt shows up.
 
 `comm.pending` also gives every record `expired` (past its `expiresAt`, or,
-for a record from before cards carried one, 30 days after `askedAt`) and
+for a record from before cards carried one, 30 days after `askedAt`; always
+false for a record that already has an `outcome`) and
 `expiresAtLocal` for reading. A `<card-expiry-changed/>` notice moves a
 record's `expiresAt` to the new time as it arrives.
 
