@@ -305,6 +305,17 @@ export function expiresInMinutes(value) {
   return minutes;
 }
 
+/**
+ * Refuse `expiresIn` on a card the plugin does not track (a display card, a
+ * card with options sent through comm.send_card): it records no pending card,
+ * so an expiry would pass unobserved while the Agent believes it is watched.
+ */
+export function assertNoExpiresIn(params, what) {
+  if (params.expiresIn !== undefined) {
+    throw new InteractionRequestError('expiresIn', `is not accepted on ${what}: it is not tracked as a pending question, so its expiry would go unseen; use a question card (comm.ask / comm.ask_card / [CARD] with kind and askedOf)`);
+  }
+}
+
 /** Set `expires_in_minutes` on a request when the card declared `expiresIn`. */
 function attachExpiry(request, params) {
   if (params.expiresIn !== undefined) request.expires_in_minutes = expiresInMinutes(params.expiresIn);

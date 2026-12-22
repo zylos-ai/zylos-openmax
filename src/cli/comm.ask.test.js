@@ -218,6 +218,15 @@ test('comm.ask_card (choice path): a caller expiresIn the server refuses (422) i
   assert.equal(fs.existsSync(pendingFile(home)), false);
 });
 
+test('comm.send_card refuses expiresIn: it records no pending question, so the expiry would go unseen; nothing is posted', async () => {
+  const r = await run(tmpHome(), 'comm.send_card', {
+    conversationId: '019f0000-aaaa-7bbb-8ccc-000000000305', title: '选一个', text: '正文', options: ['甲', '乙'], expiresIn: '2h',
+  });
+  assert.notEqual(r.code, 0);
+  assert.match(r.err, /expiresIn/);
+  assert.deepEqual(r.requests.filter((q) => q.method === 'POST'), []);
+});
+
 test('comm.ask_card (choice path): any other kind is posted without expires_in_minutes', async () => {
   const r = await run(tmpHome(), 'comm.ask_card', {
     conversationId: '019f0000-aaaa-7bbb-8ccc-000000000303', kind: 'x.other', askedOf: 'm-req', title: '选一个', text: '正文', options: ['甲', '乙'],
@@ -617,10 +626,12 @@ test('card expiry: expiresIn is sent, the server\'s expires_at is recorded, comm
     formRec({ cardMessageId: 'past', expiresAt: new Date(now - 60_000).toISOString() }),
     formRec({ cardMessageId: 'live', expiresAt: new Date(now + 3600_000).toISOString() }),
     formRec({ cardMessageId: 'old', askedAt: new Date(now - 31 * 24 * 3600 * 1000).toISOString() }),
+    // Answered in time, read after its expiry: not reported expired (formGroupStatus reads the outcome first too).
+    formRec({ cardMessageId: 'done', expiresAt: new Date(now - 60_000).toISOString(), outcome: { actionable: true, answers: {} } }),
   ]);
   const pending = await run(home, 'comm.pending', {});
   const expired = Object.fromEntries(pending.out.map((p) => [p.cardMessageId, p.expired]));
-  assert.deepEqual(expired, { past: true, live: false, old: true });
+  assert.deepEqual(expired, { past: true, live: false, old: true, done: false });
   assert.equal(typeof pending.out.find((p) => p.cardMessageId === 'live').expiresAtLocal, 'string');
 
   // A receipt read after the declared expiry was accepted by the server in time: not refused.

@@ -56,10 +56,22 @@ test('[CARD]: the declared expiry is sent and the server\'s expires_at is record
   assert.equal(recorded[0].expiresAt, '2026-12-20T10:00:00.000Z');
 });
 
+test('a display card with options refuses expiresIn: nothing is posted', async () => {
+  const card = { cardKind: 'onboarding.partner', title: 't', text: 'x', options: [{ label: 'add', behavior: 'open_create_agent' }], expiresIn: '2h' };
+  let posted = 0;
+  await assert.rejects(
+    sendCardMessage('dm-1', parseCardMessage(`${CARD_PREFIX}${JSON.stringify(card)}`), { post: async () => { posted += 1; return {}; } }),
+    (e) => e.field === 'expiresIn',
+  );
+  assert.equal(posted, 0);
+});
+
 test('a card past its expiresAt is expired; a receipt read after it is not refused within the 30-day window', () => {
   const now = Date.parse('2026-12-20T12:00:00Z');
   const rec = { askedAt: new Date(now - 3 * HOUR).toISOString(), expiresAt: new Date(now - HOUR).toISOString() };
   assert.equal(isCardExpired(rec, now), true);
+  // The moment of expiry itself counts as expired.
+  assert.equal(isCardExpired({ ...rec, expiresAt: new Date(now).toISOString() }, now), true);
   // The server refused anything after the expiry, so a receipt here was in time.
   assert.equal(isExpired(rec, now), false);
   assert.equal(isCardExpired({ ...rec, expiresAt: new Date(now + HOUR).toISOString() }, now), false);

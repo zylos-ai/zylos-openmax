@@ -33,7 +33,7 @@
  */
 
 import { post, get, apiPath } from './client.js';
-import { assertAnswerable, buildChoiceRequest, buildDisplayRequest, buildFormRequest, InteractionRequestError, isAnsweringOption, resolveInteractionType } from './interaction-request.js';
+import { assertAnswerable, assertNoExpiresIn, buildChoiceRequest, buildDisplayRequest, buildFormRequest, InteractionRequestError, isAnsweringOption, resolveInteractionType } from './interaction-request.js';
 import { askedOfList, recentQuickReplyTo, recordPendingQuestion, repeatQuickReplyWarning } from './pending-question.js';
 import { assertAllImChannels } from './onboarding-channel-guard.js';
 import { postWithRunMetadata } from './activity/reply.js';
@@ -259,6 +259,7 @@ export async function sendCardMessage(conversationId, parsed, deps = {}) {
  */
 async function sendDisplayCard(conversationId, parsed, deps) {
   const postFn = deps.post || post;
+  if (!parsed.noOptions) assertNoExpiresIn(parsed.card, 'a display card');
   const request = parsed.noOptions ? buildDisplayRequest(parsed.card) : buildChoiceRequest(parsed.card);
   const plan = deps.attachRun ? deps.attachRun(request) : null;
   const path = apiPath(`/conversations/${conversationId}/interaction-requests`);

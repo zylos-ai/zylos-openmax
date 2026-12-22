@@ -30,7 +30,7 @@ import { zylosDir } from '../lib/sandbox.js';
 import { formatEndpoint } from '../lib/message.js';
 import { getForOrg, postForOrg, patchForOrg, delForOrg, apiPath, reacquireToken } from '../lib/client.js';
 import { withAuthRetry } from '../lib/auth-retry.js';
-import { assertAnswerable, buildChoiceRequest, resolveInteractionType } from '../lib/interaction-request.js';
+import { assertAnswerable, assertNoExpiresIn, buildChoiceRequest, resolveInteractionType } from '../lib/interaction-request.js';
 import { askForm, assertConfirmCardShape, attachAskedOf, attachConfirmExpiry, expiresAtRecord, hasAskedOf, postDroppingAskedOf, postDroppingConfirmExpiry } from '../lib/card-message.js';
 import { assertAllImChannels } from '../lib/onboarding-channel-guard.js';
 import { formatLocalTime } from '../lib/local-time.js';
@@ -855,6 +855,7 @@ const COMMANDS = {
     const noRun = readNoRun(params, 'comm.send_card');
     const sourceMessageId = readSourceMessageId(params, 'comm.send_card');
     const { noRun: _noRun, sourceMessageId: _src, ...cardParams } = params;
+    assertNoExpiresIn(cardParams, 'comm.send_card');
     const request = buildChoiceRequest(cardParams);
     const plan = noRun ? null : attachRunToCardRequest({
       convId: params.conversationId,
@@ -983,7 +984,8 @@ const COMMANDS = {
   //   A card in a split group also carries `groupStatus`, so a group with a
   //   card that expired unanswered shows up here as needing a re-ask.
   //   `expired` is whether the card is past its expiry (`expiresAt`, as the
-  //   server set it, or the window from `askedAt` for a record without one);
+  //   server set it, or the window from `askedAt` for a record without one),
+  //   false once the record has an `outcome` (a receipt settled it; formGroupStatus reads it first too);
   //   `expiresAtLocal` is for reading, like `askedAtLocal`.
   'comm.pending': () => {
     const records = listPendingQuestions();
@@ -995,7 +997,7 @@ const COMMANDS = {
         ...r,
         ...(local ? { askedAtLocal: local } : {}),
         ...(expiresLocal ? { expiresAtLocal: expiresLocal } : {}),
-        expired: isCardExpired(r, now),
+        expired: r.outcome ? false : isCardExpired(r, now),
       };
       if (!r.group) return out;
       return { ...out, groupStatus: formGroupStatus(r.conversationId, r.group.id, now, { records }) };
@@ -1202,6 +1204,9 @@ Messages
                             #   inserted for you. Same check on [STRUCTURED] and [MEDIA]+[MENTIONS]
   comm.ask                  {conversationId, interactionType?, kind, askedOf?, meta?, noRun?, sourceMessageId?, ...card}
                             # THE entry for a question you intend to act on.
+                            #   expiresIn?: "90m" | "2h" | "1d" (10 minutes to 30 days; default 30 days),
+                            #     on a form or a choice card; a change made on the card later has the
+                            #     same 10-minute floor
                             #   interactionType "form"   — choice form (select, then submit once):
                             #     {title, summary, text?|blocks?, fields:[{key, label, description?,
                             #      selection_mode?("single"|"multiple"), min_select?, max_select?,
@@ -1230,7 +1235,7 @@ Messages
                             #   omitted: fields → form, options → choice; both → refused
                             # replying to a routed message? same JSON as a [CARD]{...} body
                             #   (fields → form, options → quick reply). See references/comm-operations.md
-  comm.ask_card             {conversationId, title, summary?, options, kind, askedOf, text?|blocks?, confirm?, cardKind?, meta?, noRun?, sourceMessageId?}
+  comm.ask_card             {conversationId, title, summary?, options, kind, askedOf, text?|blocks?, confirm?, cardKind?, expiresIn?, meta?, noRun?, sourceMessageId?}
                             # alias of comm.ask with interactionType "choice"
                             # send a choice card AND record what was asked, so the later receipt
                             #   can be decoded. Prefer this over comm.send_card for any question
@@ -1283,6 +1288,7 @@ Messages
                             #   ("other" ticked but blank): never guess or default; ask only
                             #   what you need to continue, once (see SKILL "Gaps")
   comm.pending              {}                                   # questions still awaiting an answer
+                            #   each record also has expired, and expiresAt / expiresAtLocal when the card has an expiry
   comm.pending_clear        {cardMessageId} | {conversationId, groupId}  # forget one that has been dealt with;
                             #   a split-group card only as the whole group (conversationId required)
   comm.send_card            {conversationId, title, summary?, text?|blocks?, options, confirm?, cardKind?, clientMsgId?, noRun?, sourceMessageId?}
