@@ -373,18 +373,25 @@ export function isCardExpired(record, now) {
 /**
  * Store a card's new expiry from an expiry-change notice. Returns whether a
  * record was updated: a card that is not on file (another Agent's, cleared, or
- * trimmed) has nothing to update. An older notice arriving after a newer one
- * cannot be told apart here, so the last one written wins, as on the server.
+ * trimmed) has nothing to update. Notices can arrive out of order (a replay
+ * after a reconnect, two notices whose detail fetches finish in the other
+ * order), so the record keeps the time of the change it holds
+ * (`expiryChangedAt`, the notice's `changed_at`) and a notice for an older
+ * change is ignored. A notice with no readable `changedAt` cannot be ordered
+ * and is applied as it comes, leaving the kept time as it was.
  */
-export function updatePendingExpiry(cardMessageId, expiresAt, { file = PENDING_QUESTIONS_PATH } = {}) {
+export function updatePendingExpiry(cardMessageId, expiresAt, changedAt, { file = PENDING_QUESTIONS_PATH } = {}) {
   const at = Date.parse(expiresAt);
   if (!cardMessageId || Number.isNaN(at)) return false;
+  const changed = Date.parse(changedAt);
   const want = String(cardMessageId);
-  return mutatePendingQuestions((records, changed) => {
+  return mutatePendingQuestions((records, markChanged) => {
     const r = records.find((x) => String(x.cardMessageId) === want);
     if (!r) return false;
+    if (!Number.isNaN(changed) && changed < Date.parse(r.expiryChangedAt)) return false;
     r.expiresAt = new Date(at).toISOString();
-    changed();
+    if (!Number.isNaN(changed)) r.expiryChangedAt = new Date(changed).toISOString();
+    markChanged();
     return true;
   }, { file });
 }

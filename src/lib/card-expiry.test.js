@@ -17,6 +17,7 @@ import {
   answeredCardOf, cardExpiryChangeFacts, CARD_EXPIRY_CHANGED_SCHEMA, formatReceiptForModel, receiptFacts,
 } from './interaction-receipt.js';
 import { formatInboundForC4 } from './message.js';
+import { applyCardExpiryNotice } from './card-expiry-notice.js';
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
@@ -81,10 +82,50 @@ test('updatePendingExpiry moves the record\'s expiresAt; a split group reads it'
   recordPendingQuestion(card(2, new Date(now - 60_000).toISOString()), { file });
   assert.deepEqual(formGroupStatus('g-1', 'grp', now, { file }).expired, [2]);
 
-  assert.equal(updatePendingExpiry('f2', '2026-12-31T00:00:00+08:00', { file }), true);
+  assert.equal(updatePendingExpiry('f2', '2026-12-31T00:00:00+08:00', '2026-12-19T08:00:00Z', { file }), true);
   assert.equal(findPendingQuestion('f2', { file }).expiresAt, '2026-12-30T16:00:00.000Z');
-  assert.equal(updatePendingExpiry('not-on-file', '2026-12-31T00:00:00Z', { file }), false);
-  assert.equal(updatePendingExpiry('f1', 'soon', { file }), false);
+  assert.equal(updatePendingExpiry('not-on-file', '2026-12-31T00:00:00Z', '2026-12-19T08:00:00Z', { file }), false);
+  assert.equal(updatePendingExpiry('f1', 'soon', '2026-12-19T08:00:00Z', { file }), false);
+});
+
+test('an expiry notice for an older change arriving after a newer one is ignored; a later change may shorten', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'card-expiry-')), 'pending.json');
+  recordPendingQuestion({
+    kind: 'k', askedOf: 'm-1', conversationId: 'g-1', cardMessageId: 'c1', actionIds: ['o1'],
+    askedAt: '2026-12-22T09:00:00.000Z', expiresAt: '2026-12-22T09:30:00.000Z',
+  }, { file });
+  // Later change first (expiry 11:00), then the replayed earlier one (expiry 10:20).
+  assert.equal(updatePendingExpiry('c1', '2026-12-22T11:00:00Z', '2026-12-22T09:20:00Z', { file }), true);
+  assert.equal(updatePendingExpiry('c1', '2026-12-22T10:20:00Z', '2026-12-22T09:10:00Z', { file }), false);
+  assert.equal(findPendingQuestion('c1', { file }).expiresAt, '2026-12-22T11:00:00.000Z');
+  assert.equal(isCardExpired(findPendingQuestion('c1', { file }), Date.parse('2026-12-22T10:30:00Z')), false);
+  // The same notice again changes nothing; a genuinely later change wins even when it shortens.
+  assert.equal(updatePendingExpiry('c1', '2026-12-22T11:00:00Z', '2026-12-22T09:20:00Z', { file }), true);
+  assert.equal(updatePendingExpiry('c1', '2026-12-22T10:00:00Z', '2026-12-22T09:40:00Z', { file }), true);
+  assert.equal(findPendingQuestion('c1', { file }).expiresAt, '2026-12-22T10:00:00.000Z');
+  assert.equal(findPendingQuestion('c1', { file }).expiryChangedAt, '2026-12-22T09:40:00.000Z');
+  // A notice without a readable change time cannot be ordered: applied, and the kept time stays.
+  assert.equal(updatePendingExpiry('c1', '2026-12-22T12:00:00Z', undefined, { file }), true);
+  assert.equal(findPendingQuestion('c1', { file }).expiresAt, '2026-12-22T12:00:00.000Z');
+  assert.equal(findPendingQuestion('c1', { file }).expiryChangedAt, '2026-12-22T09:40:00.000Z');
+});
+
+test('applyCardExpiryNotice: moves the expiry, and an out-of-order notice is dropped; it answers nothing', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'card-expiry-')), 'pending.json');
+  recordPendingQuestion({
+    kind: 'k', askedOf: 'm-1', conversationId: 'origin-1', cardMessageId: 'c1', actionIds: ['o1'],
+    askedAt: '2026-12-19T00:00:00.000Z', expiresAt: '2026-12-20T10:00:00.000Z',
+  }, { file });
+  const logs = [];
+  const newer = expiryNotice({ expires_at: '2026-12-25T10:00:00Z', changed_at: '2026-12-19T09:00:00Z' });
+  const older = expiryNotice({ expires_at: '2026-12-22T10:00:00Z', changed_at: '2026-12-19T08:00:00Z' });
+  assert.deepEqual(applyCardExpiryNotice(newer, { file, log: (m) => logs.push(m) }), { answeredCard: undefined });
+  assert.deepEqual(applyCardExpiryNotice(older, { file, log: (m) => logs.push(m) }), { answeredCard: undefined });
+  assert.equal(findPendingQuestion('c1', { file }).expiresAt, '2026-12-25T10:00:00.000Z');
+  assert.equal(logs.length, 1);
+  // A receipt that is not a notice is passed through as the card it answers.
+  const receipt = { ...newer, content: { content_type: 'interaction_receipt', body: { origin: { conversation_id: 'o', message_id: 'c9' }, action_id: 'opt_0', selected_action_ids: ['opt_0'] } } };
+  assert.equal(applyCardExpiryNotice(receipt, { file }).answeredCard, 'c9');
 });
 
 function expiryNotice(body = {}) {
