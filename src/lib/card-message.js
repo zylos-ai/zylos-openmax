@@ -33,7 +33,7 @@
  */
 
 import { post, get, apiPath } from './client.js';
-import { assertAnswerable, buildChoiceRequest, buildDisplayRequest, buildFormRequest, isAnsweringOption, resolveInteractionType } from './interaction-request.js';
+import { assertAnswerable, buildChoiceRequest, buildDisplayRequest, buildFormRequest, InteractionRequestError, isAnsweringOption, resolveInteractionType } from './interaction-request.js';
 import { askedOfList, recentQuickReplyTo, recordPendingQuestion, repeatQuickReplyWarning } from './pending-question.js';
 import { assertAllImChannels } from './onboarding-channel-guard.js';
 import { postWithRunMetadata } from './activity/reply.js';
@@ -212,7 +212,7 @@ export async function sendCardMessage(conversationId, parsed, deps = {}) {
   // a server that refuses `agent_run` gets the card once more without it.
   const plan = deps.attachRun ? deps.attachRun(request) : null;
   const path = apiPath(`/conversations/${conversationId}/interaction-requests`);
-  const postChoice = postDroppingExpiry(postDroppingAskedOf(postFn));
+  const postChoice = postDroppingConfirmExpiry(postDroppingAskedOf(postFn), parsed.kind);
   const res = plan
     ? await postWithRunMetadata(postChoice, path, request, plan, deps.runStore ? { store: deps.runStore } : {})
     : await postChoice(path, request);
@@ -324,10 +324,16 @@ export async function attachAskedOf(request, askedOf, conversationId, deps = {},
  * A connector write-confirmation card expires CONNECTOR_CONFIRM_TTL_MS after
  * it is sent (OPENM-1905, wsb#1012): cws-core takes `expires_in_minutes` at the
  * top level of the interaction request, shows the card as expired afterwards
- * and refuses an answer. Any other card kind is left untouched (30-day default).
+ * and refuses an answer. Any other card kind is left untouched (30-day default,
+ * or the caller's `expiresIn`). A confirmation card's window is fixed, so a
+ * caller-supplied `expiresIn` is refused rather than replaced.
  */
 export function attachConfirmExpiry(request, kind) {
-  if (kind === CONNECTOR_CONFIRM_KIND) request.expires_in_minutes = CONNECTOR_CONFIRM_TTL_MS / 60000;
+  if (kind !== CONNECTOR_CONFIRM_KIND) return;
+  if (request.expires_in_minutes !== undefined) {
+    throw new InteractionRequestError('expiresIn', `a ${CONNECTOR_CONFIRM_KIND} card always expires ${CONNECTOR_CONFIRM_TTL_MS / 60000} minutes after it is sent; do not set expiresIn`);
+  }
+  request.expires_in_minutes = CONNECTOR_CONFIRM_TTL_MS / 60000;
 }
 
 /**
@@ -349,6 +355,16 @@ export function postDroppingExpiry(postFn) {
       return postFn(path, rest);
     }
   };
+}
+
+/**
+ * The 422 fallback above is only for the expiry attachConfirmExpiry added. On
+ * any other kind `expires_in_minutes` is the caller's `expiresIn`: dropping it
+ * would send a card that never expires while the Agent believes it does, so
+ * that refusal is surfaced instead.
+ */
+export function postDroppingConfirmExpiry(postFn, kind) {
+  return kind === CONNECTOR_CONFIRM_KIND ? postDroppingExpiry(postFn) : postFn;
 }
 
 /**
@@ -435,7 +451,7 @@ export async function askForm(conversationId, parsed, deps = {}, verb = 'comm.as
   // and a server that refuses `agent_run` (422) gets the form once more
   // without it (same client_msg_id).
   attachConfirmExpiry(request, parsed.kind);
-  const postForm = postDroppingExpiry(postFn);
+  const postForm = postDroppingConfirmExpiry(postFn, parsed.kind);
   const plan = deps.attachRun ? deps.attachRun(request) : null;
   const path = apiPath(`/conversations/${conversationId}/interaction-requests`);
   const res = plan

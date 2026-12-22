@@ -37,8 +37,8 @@ async function run(home, command, params, response = {}) {
     req.on('end', () => {
       const raw = Buffer.concat(chunks).toString('utf8');
       requests.push({ method: req.method, url: req.url, body: raw ? JSON.parse(raw) : undefined });
-      res.writeHead(200, { 'content-type': 'application/json' });
       const body = typeof response === 'function' ? response(req) : response;
+      res.writeHead(body?.__status ?? 200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(req.url.startsWith('/api/v1/onboarding/') ? { data: {} } : body));
     });
   });
@@ -202,6 +202,20 @@ test('comm.ask_card (choice path): a connector confirmation card is refused with
   assert.notEqual(r.code, 0);
   assert.match(r.err, /not a quick-reply card/);
   assert.deepEqual(r.requests.filter((q) => q.method === 'POST'), []);
+});
+
+test('comm.ask_card (choice path): a caller expiresIn the server refuses (422) is not dropped and retried: one POST, nothing recorded', async () => {
+  const home = tmpHome();
+  const r = await run(home, 'comm.ask_card', {
+    conversationId: '019f0000-aaaa-7bbb-8ccc-000000000304', kind: 'x.other', askedOf: 'm-req', title: '选一个', text: '正文', options: ['甲', '乙'], expiresIn: '2h',
+  }, (req) => (req.method === 'POST'
+    ? { __status: 422, errors: [{ location: 'body.expires_in_minutes', message: 'unexpected property' }] }
+    : { data: { type: 'group' } }));
+  assert.notEqual(r.code, 0);
+  const posts = r.requests.filter((q) => q.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.expires_in_minutes, 120);
+  assert.equal(fs.existsSync(pendingFile(home)), false);
 });
 
 test('comm.ask_card (choice path): any other kind is posted without expires_in_minutes', async () => {

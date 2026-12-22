@@ -31,7 +31,7 @@ import { formatEndpoint } from '../lib/message.js';
 import { getForOrg, postForOrg, patchForOrg, delForOrg, apiPath, reacquireToken } from '../lib/client.js';
 import { withAuthRetry } from '../lib/auth-retry.js';
 import { assertAnswerable, buildChoiceRequest, resolveInteractionType } from '../lib/interaction-request.js';
-import { askForm, assertConfirmCardShape, attachAskedOf, attachConfirmExpiry, expiresAtRecord, hasAskedOf, postDroppingAskedOf, postDroppingExpiry } from '../lib/card-message.js';
+import { askForm, assertConfirmCardShape, attachAskedOf, attachConfirmExpiry, expiresAtRecord, hasAskedOf, postDroppingAskedOf, postDroppingConfirmExpiry } from '../lib/card-message.js';
 import { assertAllImChannels } from '../lib/onboarding-channel-guard.js';
 import { formatLocalTime } from '../lib/local-time.js';
 import { SENT_DIR, writeSentMarker, sentMessageId } from '../lib/dm-seen-watch.js';
@@ -327,7 +327,7 @@ async function askChoice(params, verb) {
   // Skills used this turn (OPENM-1396): a card can be the turn's first reply.
   const firstReply = planFirstReply({ sourceMessageId, convId: params.conversationId });
   const res = await postWithRunMetadata(
-    postDroppingExpiry(postDroppingAskedOf(postRecordingFirstReply((p, b) => postWithAuthRetry(p, b, verb), firstReply))),
+    postDroppingConfirmExpiry(postDroppingAskedOf(postRecordingFirstReply((p, b) => postWithAuthRetry(p, b, verb), firstReply)), kind),
     apiPath(`/conversations/${params.conversationId}/interaction-requests`),
     request,
     plan,
