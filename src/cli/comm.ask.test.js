@@ -179,6 +179,7 @@ test('comm.ask: a connector confirmation form goes out with answerers = the requ
   assert.equal(r.code, 0, r.err);
   const post = r.requests.find((q) => q.method === 'POST');
   assert.deepEqual(post.body.form.answerers, ['m-req']);
+  assert.equal(post.body.expires_in_minutes, 30, 'OPENM-1905: the card expires 30 minutes after sending');
   const a = await run(home, 'comm.answered', { cardMessageId: 'cf1', selectedActionIds: 'opt_1', otherSelected: '', otherTextKeys: '', textKeys: '', actorMemberId: 'm-req' });
   assert.equal(a.code, 0, a.err);
   assert.equal(a.out.receiptOutcome, null);
