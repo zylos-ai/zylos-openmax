@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { buildChoiceRequest, buildDisplayRequest, buildFormRequest, InteractionRequestError } from './interaction-request.js';
 import { CARD_PREFIX, parseCardMessage, sendCardMessage } from './card-message.js';
@@ -182,4 +183,12 @@ test('an expiry-change notice: facts, a rendering, a header element, and no answ
   // Not trusted from a non-system sender, and not without a usable new time.
   assert.equal(cardExpiryChangeFacts({ ...msg, sender_type: 'HUMAN' }), null);
   assert.equal(cardExpiryChangeFacts(expiryNotice({ expires_at: 'later' })), null);
+});
+
+test('the card-expiry reference says a change on the card has the 10-minute floor and what to tell the person', () => {
+  const doc = fs.readFileSync(fileURLToPath(new URL('../../references/reply-cards.md', import.meta.url)), 'utf8');
+  const section = doc.slice(doc.indexOf('**Card expiry.**'), doc.indexOf('**Answers cannot be edited on the card.**'));
+  assert.ok(section.length > 0);
+  assert.match(section, /earliest time it accepts is 10 minutes from now/);
+  assert.match(section, /Never suggest changing it on the card to an earlier time/);
 });
