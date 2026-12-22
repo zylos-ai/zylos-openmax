@@ -646,7 +646,7 @@ test('CLI: --name, --description and --i18n are submit-skill options taking one 
   assert.deepEqual(j.i18n, I18N_TEXT);
 });
 
-test('N1: edit IDs reach the corresponding request stages, and unpaired IDs fail locally', async (t) => {
+test('Edit IDs reach the corresponding request stages, and unpaired IDs fail locally', async (t) => {
   const s = await setup(t);
   const baseVersionId = U(15);
   const skillId = U(1);
@@ -671,7 +671,7 @@ test('N1: edit IDs reach the corresponding request stages, and unpaired IDs fail
   assert.deepEqual(readSubmissions(s.dataDir).map((r) => r.base_version_id), [baseVersionId, baseVersionId]);
 });
 
-test('N2: creating items sends the same serialized bodies as 2.44.0', async (t) => {
+test('Creating items sends the same serialized bodies as 2.44.0', async (t) => {
   const s = await setup(t);
   s.fake.script('POST', `${B}/skill-uploads`, uploadSession(s.fake));
   s.fake.script('PUT', '/upload/obj?sig=1', { status: 200 });
@@ -703,7 +703,7 @@ const skillLink = `${B}/me/skill-versions/${U(2)}:package-url`;
 const templateLink = `${B}/me/template-versions/${U(5)}:manifest`;
 const unsupported = ['NEW_VERSION_UNSUPPORTED', /does not support editing/, /市场网页上传新版本/];
 
-test('N3: update refusals carry actionable owner replies and are each sent once', async (t) => {
+test('Update refusals carry actionable owner replies and are each sent once', async (t) => {
   const cases = [
     [finPath, stale, ['BASE_VERSION_STALE', /1\.4\.0.*fetch-version/, /1\.4\.0/]],
     [prepPath, refused(403, 'NOT_SKILL_OWNER'), ['NOT_SKILL_OWNER', /owner's own/, /只能修改/]],
@@ -743,7 +743,7 @@ test('N3: update refusals carry actionable owner replies and are each sent once'
   assert.deepEqual(readSubmissions(s.dataDir), []);
 });
 
-test('N4: skill fetch verifies host, hash, size, and archive paths before writing', async (t) => {
+test('Skill fetch verifies host, hash, size, and archive paths before writing', async (t) => {
   const s = await setup(t);
   const out = path.join(s.home, 'extracted');
   const good = buildZip([{ name: 'SKILL.md', data: SKILL_MD }, { name: 'references/notes.md', data: '# Notes' }]);
@@ -790,7 +790,7 @@ test('N4: skill fetch verifies host, hash, size, and archive paths before writin
   assert.equal(JSON.parse(s.out.at(-1)).error, 'fetch_out_exists');
 });
 
-test('N5 and N3 read routes: merged results and no retries on old routes', async (t) => {
+test('Created lists merge resource types and old read routes are called once', async (t) => {
   const s = await setup(t);
   s.fake.script('GET', skillCreatedPath, { status: 200, json: { items: [{
     skill_id: U(1), slug: 'weekday', name: 'Weekday', latest_version: { skill_version_id: U(2), version: '1.0.0', status: 'approved' },
