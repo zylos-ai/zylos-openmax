@@ -743,20 +743,69 @@ test('Update refusals carry actionable owner replies and are each sent once', as
   assert.deepEqual(readSubmissions(s.dataDir), []);
 });
 
+function skillPackageLink(fake, bytes, overrides = {}) {
+  return {
+    status: 200,
+    json: { skill_version_id: U(2), download_url: `${fake.url}/download/obj`, size: bytes.length, sha256: digest(bytes), ...overrides },
+  };
+}
+
+for (const { label, metadata, error, message } of [
+  { label: 'a different skill version', metadata: { skill_version_id: U(6) }, error: 'RESPONSE_INVALID', message: /does not match the requested version/ },
+  { label: 'a malformed SHA-256', metadata: { sha256: 'a'.repeat(63) }, error: 'CLIENT_INTERNAL', message: /download_sha256_invalid/ },
+  { label: 'a zero package size', metadata: { size: 0 }, error: 'CLIENT_INTERNAL', message: /download_size_invalid/ },
+]) {
+  test(`Skill fetch rejects ${label} before requesting storage`, async (t) => {
+    const s = await setup(t);
+    const out = path.join(s.home, 'extracted');
+    const bytes = buildZip([{ name: 'SKILL.md', data: SKILL_MD }]);
+    s.fake.script('POST', skillLink, skillPackageLink(s.fake, bytes, metadata));
+    s.fake.script('GET', '/download/obj', { status: 200, raw: bytes });
+
+    assert.notEqual(await s.version('fetch-version', { skillVersion: U(2), out }), 0);
+    const result = JSON.parse(s.out.at(-1));
+    assert.equal(result.error, error);
+    assert.match(result.message, message);
+    assert.deepEqual(s.fake.requests.filter((request) => request.path.startsWith('/download/')), []);
+    assert.equal(fs.existsSync(out), false);
+  });
+}
+
+test('Skill fetch removes its new output directory when a file write fails', async (t) => {
+  const s = await setup(t);
+  const out = path.join(s.home, 'extracted');
+  const bytes = buildZip([{ name: 'SKILL.md', data: SKILL_MD }]);
+  s.fake.script('POST', skillLink, skillPackageLink(s.fake, bytes));
+  s.fake.script('GET', '/download/obj', { status: 200, raw: bytes });
+  const writeFileSync = fs.writeFileSync;
+  const write = t.mock.method(fs, 'writeFileSync', (file, ...args) => {
+    if (typeof file === 'number' && fs.existsSync(path.join(out, 'SKILL.md'))) {
+      throw Object.assign(new Error('simulated skill write failure'), { code: 'ENOSPC' });
+    }
+    return writeFileSync(file, ...args);
+  });
+
+  try {
+    assert.notEqual(await s.version('fetch-version', { skillVersion: U(2), out }), 0);
+  } finally {
+    write.mock.restore();
+  }
+  const result = JSON.parse(s.out.at(-1));
+  assert.equal(result.error, 'ENOSPC');
+  assert.match(result.message, /simulated skill write failure/);
+  assert.equal(fs.existsSync(out), false);
+});
+
 test('Skill fetch verifies host, hash, size, and archive paths before writing', async (t) => {
   const s = await setup(t);
   const out = path.join(s.home, 'extracted');
   const good = buildZip([{ name: 'SKILL.md', data: SKILL_MD }, { name: 'references/notes.md', data: '# Notes' }]);
   const unsafe = buildZip([{ name: 'SKILL.md', data: SKILL_MD }, { name: '../escape.md', data: 'fixture' }]);
-  const get = (bytes, overrides = {}) => ({
-    status: 200,
-    json: { skill_version_id: U(2), download_url: `${s.fake.url}/download/obj`, size: bytes.length, sha256: digest(bytes), ...overrides },
-  });
   for (const [link, payload, expectation] of [
-    [get(good, { download_url: 'https://example.invalid/private' }), null, /download_host_refused/],
-    [get(good, { sha256: 'a'.repeat(64) }), good, /sha256_mismatch/],
-    [get(good, { size: good.length + 1 }), good, /size_mismatch/],
-    [get(unsafe), unsafe, /path_traversal/],
+    [skillPackageLink(s.fake, good, { download_url: 'https://example.invalid/private' }), null, /download_host_refused/],
+    [skillPackageLink(s.fake, good, { sha256: 'a'.repeat(64) }), good, /sha256_mismatch/],
+    [skillPackageLink(s.fake, good, { size: good.length + 1 }), good, /size_mismatch/],
+    [skillPackageLink(s.fake, unsafe), unsafe, /path_traversal/],
   ]) {
     s.fake.script('POST', skillLink, link);
     if (payload) s.fake.script('GET', '/download/obj', { status: 200, raw: payload });
@@ -766,7 +815,7 @@ test('Skill fetch verifies host, hash, size, and archive paths before writing', 
     assert.equal(fs.existsSync(path.join(s.home, 'escape.md')), false);
   }
   fs.mkdirSync(out);
-  s.fake.script('POST', skillLink, get(good));
+  s.fake.script('POST', skillLink, skillPackageLink(s.fake, good));
   s.fake.script('GET', '/download/obj', { status: 200, raw: good });
   assert.equal(await s.version('fetch-version', { skillVersion: U(2), out }), 0);
   assert.equal(JSON.parse(s.out.at(-1)).base_version_id, U(2));
