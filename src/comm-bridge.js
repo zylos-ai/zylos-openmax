@@ -44,6 +44,7 @@ import { deliverySessionOf } from './lib/delivery-session.js';
 import {
   handleImOwnerNotice, createDedup, refreshOwnerEndpoint, IM_OWNER_NOTICE_TYPE,
 } from './lib/im-owner-notice.js';
+import { createImOwnerNoticeReporter } from './lib/im-owner-notice-reporter.js';
 import { classifySystemEvent, isSenderlessUpdate, routeImOwnerNotice } from './lib/system-event-routing.js';
 import { answeredCardOf, cardExpiryChangeFacts, formatReceiptForModel, isReceiptRedirect, receiptFacts, resolveReplyTarget } from './lib/interaction-receipt.js';
 import { connectorPreferenceOf } from './lib/connector-preference.js';
@@ -115,6 +116,8 @@ import {
 } from './lib/diagnostics.js';
 import { isSelfAddressed, isSelfMentioned } from './lib/self-mention.js';
 import { createActivity, shouldRegisterRun } from './lib/activity/index.js';
+import { createGroupEventsReader } from './lib/activity/group-events.js';
+import { groupsReadNotice } from './lib/groups-read-notice.js';
 import { alignSkillManifest } from './market/skill-manifest.js';
 
 const LOG_PREFIX = '[comm-bridge]';
@@ -229,7 +232,21 @@ let config = loadConfig();
 // behaviour (no marker, no collector, no frames). Read once: a change needs a
 // restart. Its timers are TaskRegistry tasks on `tasks` (activity-cleanup
 // hourly; activity-emit / -poll / -discovery only while a run is open).
-const activity = createActivity({ config, log, warn, tasks });
+// Multi-session hosts take steps from Core's events of each run's own session
+// group (#497), read through the shared Dashboard client created below (only
+// called once a run is open, long after start-up).
+let groupEventsReader = null;
+const activity = createActivity({
+  config, log, warn, tasks,
+  readGroupEvents: (group, query) => (groupEventsReader ??= createGroupEventsReader({
+    dashboard: dashboardClient, port: () => getDashboardPort(),
+  }))(group, query),
+  // No groups.read grant: cards show status only; the owner is told once per
+  // plugin version how to grant it.
+  onGroupsReadDenied: () => {
+    void processImOwnerNotice({ slug: 'openmax' }, groupsReadNotice()).catch(() => warn('groups.read notice failed'));
+  },
+});
 setLimits(
   config.message?.context_messages ?? DEFAULT_CONTEXT_MESSAGES,
   config.message?.context_max_messages ?? DEFAULT_CONTEXT_MAX_MESSAGES,
@@ -443,12 +460,21 @@ async function rejectNoticeText(orgConfig, msg, decision) {
   });
 }
 
-// OPENM-936 IM-owner notice plumbing (dedup set; no report-back to core).
-let imOwnerNoticeDedup = null;
+let imOwnerNotices;
+function getImOwnerNotices() {
+  if (!imOwnerNotices) {
+    const dedup = createDedup();
+    imOwnerNotices = { dedup, reporter: createImOwnerNoticeReporter({ dedup, postForOrg, apiPath, warn }) };
+  }
+  return imOwnerNotices;
+}
+
 async function processImOwnerNotice(orgConfig, imNotice) {
-  if (!imOwnerNoticeDedup) imOwnerNoticeDedup = createDedup();
+  const { dedup, reporter } = getImOwnerNotices();
   await handleImOwnerNotice(imNotice, {
-    dedup: imOwnerNoticeDedup,
+    dedup,
+    resultReporter: reporter,
+    selfMemberId: orgConfig.self?.member_id,
     log: (m) => log(`[${orgConfig.slug}] ${m}`),
     warn: (m) => warn(`[${orgConfig.slug}] ${m}`),
   });
@@ -3002,6 +3028,7 @@ if (orgs.length === 0) {
     for (const orgConfig of orgs) {
       startOrgWs(orgConfig, wsBaseUrl);
     }
+    getImOwnerNotices().reporter.resume(orgs);
     // The first reconciliation runs immediately and needs the active orgs.
     tasks.start('computer-remote-unpair-reconcile');
     notifyUpgradeComplete(activeOrgConfigs, postForOrg, apiPath).catch(e =>
