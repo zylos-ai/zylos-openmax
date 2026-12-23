@@ -927,7 +927,7 @@ test('a same-conversation message queued into a later wake-up turn is not part o
     { action: 'go', outcome: { complete: false, skillIds: [], reasons: ['merged_input'] } });
 });
 
-test('merged turn with background work where the inserted message picked a skill the first did not → the first message is not followed (no lead to re-report)', () => {
+test('merged turn with background work where the inserted message picked a skill the first did not → the first message can follow coverage of both picks', () => {
   const host = makeHost();
   appendLog(host, [userRec('older turn'), turnEnd()]);
   assert.equal(register(host, { id: S, selected: [PICK] }), true);
@@ -937,8 +937,9 @@ test('merged turn with background work where the inserted message picked a skill
   advance(host, S2);
   fs.writeFileSync(path.join(host.stateDir, `${S}.reply`), JSON.stringify({ reply_message_id: REPLY }));
   const first = resolveTurnOutcome(reg, { dir: host.stateDir, now: clock, runStore: runStore(host) });
-  assert.deepEqual(first.outcome.reasons, ['deferred_work', 'merged_picks']);
-  assert.equal(followable(reg, { runStore: runStore(host) }), false);
+  assert.deepEqual(first.outcome.reasons, ['deferred_work']);
+  assert.equal(followable(reg, { runStore: runStore(host) }), true);
+  assert.deepEqual(reg.scan.merged_coverage.picked, [PICK, 'local:weekly-report']);
   // Same picks: followed as before.
   const h2 = makeHost();
   appendLog(h2, [userRec('older turn'), turnEnd()]);
@@ -950,7 +951,7 @@ test('merged turn with background work where the inserted message picked a skill
   assert.equal(followable(r2, { runStore: runStore(h2) }), true);
 });
 
-test('merged turn with background work: the later message with the extra pick reported and dropped before the first one scans → the first message is still not followed', () => {
+test('merged turn with background work: the later message with the extra pick reported and dropped before the first one scans → the first message still covers the extra pick', () => {
   for (const ids of [[S, S2], [S, S2, S3]]) {
     const host = makeHost();
     appendLog(host, [userRec('older turn'), turnEnd()]);
@@ -967,7 +968,9 @@ test('merged turn with background work: the later message with the extra pick re
     const { reg } = advance(host, S);
     fs.writeFileSync(path.join(host.stateDir, `${S}.reply`), JSON.stringify({ reply_message_id: REPLY }));
     const first = resolveTurnOutcome(reg, { dir: host.stateDir, now: clock, runStore: runStore(host) });
-    assert.ok(first.outcome.reasons.includes('merged_picks'), JSON.stringify([ids, first.outcome]));
-    assert.equal(followable(reg, { runStore: runStore(host) }), false, ids.join(','));
+    assert.deepEqual(first.outcome.reasons, ['deferred_work']);
+    assert.equal(followable(reg, { runStore: runStore(host) }), true, ids.join(','));
+    assert.deepEqual(reg.scan.merged_coverage.mergedMessageIds, ids.slice(1));
+    assert.deepEqual(reg.scan.merged_coverage.picked, [PICK, 'local:weekly-report']);
   }
 });
