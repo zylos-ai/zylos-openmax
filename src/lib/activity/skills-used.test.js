@@ -363,7 +363,7 @@ test('OPENM-1740: same picks, the second DM inserted mid-turn after the Skill ca
   }
 });
 
-test('OPENM-1740: spilled insertion — msg1 picks, msg2 none → msg1 complete; msg1 none, msg2 picks → both covered by msg1', () => {
+test('spilled insertion — msg1 picks, msg2 none → msg1 complete; msg1 none, msg2 picks → both covered by msg1', () => {
   for (const pickedBy of [S, S2]) {
     const selected = { [pickedBy]: ['sk_mkt_1'] };
     const host = makeHost();
