@@ -8,6 +8,7 @@ import { formatInboundForC4 } from './message.js';
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const flat = text => text.replace(/\s+/g, ' ');
 const skill = read('../../SKILL.md');
+const taskLifecycle = read('../../references/task-lifecycle.md');
 
 function section(source, from, to) {
   const start = source.indexOf(from);
@@ -44,7 +45,10 @@ test('the human explicitly opts in and the intake card asks only about a missing
   assert.match(intake, /The intake is its own card\.\*\* It holds only the Project question\./);
   assert.ok(trigger.includes('| 「建个 Issue 跟踪这个」 | Run intake and ask only about the Project if it is missing |'));
   assert.match(trigger, /Never call `issue\.create` on your own initiative\./);
-  assert.match(read('../../references/task-lifecycle.md'), /run intake only after the human explicitly asks for an Issue/);
+  assert.match(taskLifecycle, /run intake only after the human explicitly asks for an Issue/);
+  assert.match(taskLifecycle, /^Run New-Issue Intake after the human asks for an Issue\./m);
+  assert.doesNotMatch(intake, /ask whether to create an Issue/i);
+  assert.match(skill, /^### Simple Task Flow \(Issue-backed(?![^\n]*due Friday)[^\n]*\)$/m);
 });
 
 test('an Agent can dispatch work directly', () => {

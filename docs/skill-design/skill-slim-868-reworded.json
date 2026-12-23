@@ -249,8 +249,8 @@
     "rule": "R-338",
     "old": "a8fd0f5d588e",
     "file": "SKILL.md",
-    "text": "- Confirm missing requirements or approvals with the user when needed.",
-    "why": "#513: align the rule with explicit Issue opt-in and direct work by default."
+    "text": "- Whenever anything is uncertain (which project/KnowledgeBase to choose, which agent to assign, whether approval is needed, etc.) → **consult the user first**, do not decide on your own.",
+    "why": "#513: remove the retired unsure classification reference and retain the user consultation requirement."
   },
   {
     "rule": "R-339",
@@ -475,5 +475,12 @@
     "file": "references/common-mistakes.md",
     "text": "| Waiting for an answer to the tracking offer before working | Keep working |",
     "why": "#513: align the rule with explicit Issue opt-in and direct work by default."
+  },
+  {
+    "rule": "R-375",
+    "old": "928efb0acb6e",
+    "file": "SKILL.md",
+    "text": "### Simple Task Flow (Issue-backed work a single Agent completes independently, e.g. a research report the human asked to track)",
+    "why": "#513: the research report example requires an explicit tracking request."
   }
 ]

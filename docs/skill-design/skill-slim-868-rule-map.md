@@ -348,7 +348,7 @@ by the new Operation Guide Index; "reworded" = deliberately reworded after the s
 | R-335 | 543 | Work Object References | SKILL.md | kept | fd1528120d49 | - **Work that references an existing Issue** → read and continue that  |
 | R-336 | 544 | Work Object References | SKILL.md | reworded | fa6e832492cb>0a3eb8733002 | - **Cross-team or cross-time work that does not reference an existing  |
 | R-337 | 545 | Work Object References | references/task-lifecycle.md | moved | f016f4f4f5ed | - When choosing the executing bot, **do not unilaterally decide the as |
-| R-338 | 546 | Work Object References | SKILL.md | reworded | a8fd0f5d588e>9fecce5cd5df | - Whenever anything is uncertain (which project/KnowledgeBase to choos |
+| R-338 | 546 | Work Object References | SKILL.md | reworded | a8fd0f5d588e>61fa2bcc9918 | - Whenever anything is uncertain (which project/KnowledgeBase to choos |
 | R-339 | 548 | Work Object References | — | removed | 0311de5a8b94 | Examples (regression cases for the classification; none of these messa |
 | R-340 | 550 | Work Object References | — | removed | dec56fffb976 | \| What the human says \| Kind \| What to do \| |
 | R-341 | 552 | Work Object References | SKILL.md | reworded | 00c1e49354d3>6af5695710d2 | \| 「阅读一下这个开发文档 <链接>」 \| Quick \| Read it and give the key points; no card |
@@ -385,7 +385,7 @@ by the new Operation Guide Index; "reworded" = deliberately reworded after the s
 | R-372 | 590 | New-Issue Intake (before `issue.create`) | references/task-lifecycle.md | reworded | 5968f8eccfec>7f39de3c3437 | After the intake selects Issue-backed work, confirm any other missing  |
 | R-373 | 592 | New-Issue Intake (before `issue.create`) | references/task-lifecycle.md | moved | 11a77a812b9e | Rule of thumb for judging simple/complex: a single output that one age |
 | R-374 | 594 | New-Issue Intake (before `issue.create`) | references/task-lifecycle.md | moved | a140eeb5f4f3 | > **Every task that enters an Issue must have a Blueprint.** A simple  |
-| R-375 | 596 | Simple Task Flow (Issue-backed work a single Agent | SKILL.md | kept | 928efb0acb6e | Simple Task Flow (Issue-backed work a single Agent completes independe |
+| R-375 | 596 | Simple Task Flow (Issue-backed work a single Agent | SKILL.md | reworded | 928efb0acb6e>856e0e4aca31 | Simple Task Flow (Issue-backed work a single Agent completes independe |
 | R-376 | 597 | Simple Task Flow (Issue-backed work a single Agent | references/task-lifecycle.md | reworded | 0e8b7249647f>8793839da3c4 | 1. **Receive the user's intent**: parse the message, recognize it as a |
 | R-377 | 598 | Simple Task Flow (Issue-backed work a single Agent | references/task-lifecycle.md | reworded | 1ea914d2fabf>1a6da7f770e3 | 2. **Resolve new-Issue intake**: apply the decision matrix above. If t |
 | R-378 | 599 | Simple Task Flow (Issue-backed work a single Agent | references/task-lifecycle.md | moved | 9febff013627 | 3. **Choose the KnowledgeBase (confirm only when missing, silent decis |

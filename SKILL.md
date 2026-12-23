@@ -239,7 +239,7 @@ Connecting Feishu / Lark / DingTalk / WeCom to this Agent as an inbound channel 
 - **Work dispatched by another Agent** → in a topic, group or DM, start without an Issue, Blueprint or Task.
 - **Work that references an existing Issue** → read and continue that Issue's existing lifecycle; do not run new-Issue intake and do not create a duplicate Issue.
 - **The human explicitly asks to create an Issue or to track the work** → run New-Issue Intake.
-- Confirm missing requirements or approvals with the user when needed.
+- Whenever anything is uncertain (which project/KnowledgeBase to choose, which agent to assign, whether approval is needed, etc.) → **consult the user first**, do not decide on your own.
 
 | What the human says | What to do |
 |---|---|
@@ -271,7 +271,7 @@ Applies only after the human explicitly asks to create an Issue or track the wor
 - An Agent recommendation, semantic match, recent Project, local cache, default Inbox, or the fact that only one Project is visible **does not** count as human confirmation.
 - 🔴 Before sending the intake card, read [Task Lifecycle](references/task-lifecycle.md) ("New-Issue Intake: remaining rules").
 
-### Simple Task Flow (Issue-backed work a single Agent completes independently, e.g. a research report due Friday, or one the human asked to track)
+### Simple Task Flow (Issue-backed work a single Agent completes independently, e.g. a research report the human asked to track)
 
 One Agent, a one-step Blueprint.
 
