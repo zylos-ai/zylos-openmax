@@ -340,7 +340,7 @@ test('merged turn: a later pick loaded in an earlier turn decides skill_in_conte
   assert.deepEqual(coverage.mergedMessageIds, [S]);
 });
 
-test('merged turn R1: a later lead uses the head’s look-back for an open pick', () => {
+test('merged turn: a later lead uses the head’s look-back for an open pick', () => {
   for (const loadedEarlier of [false, true]) {
     const host = makeHost();
     appendLog(host, loadedEarlier ? EARLIER_WEATHER : [userRec('older turn'), turnEnd()]);

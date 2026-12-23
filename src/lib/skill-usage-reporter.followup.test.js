@@ -205,7 +205,7 @@ test('the Agent replies only after the background work: first PUT (incomplete) o
 // work reports complete:false at once and is removed; whatever order the
 // reporter handles the messages in, the first message must still see its picks.
 for (const [label, later, headPicks = [PICK]] of [
-  ['R1 head has no picks', [['781234500000000172', ['local:weekly-report']]], []],
+  ['only the inserted message has picks', [['781234500000000172', ['local:weekly-report']]], []],
   ['msg2 (extra pick) handled first in the tick', [['781234500000000170', [PICK, 'local:weekly-report']]]],
   ['msg2 handled after msg1', [['781234500000000172', [PICK, 'local:weekly-report']]]],
   ['three messages, msg3 (extra pick) handled first', [['781234500000000173', [PICK]], ['781234500000000169', ['local:weekly-report']]]],

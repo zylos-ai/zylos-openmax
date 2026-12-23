@@ -975,7 +975,7 @@ test('merged turn with background work: the later message with the extra pick re
   }
 });
 
-test('merged turn R1: a follow-up is abandoned when only the head’s pick was seen', () => {
+test('merged turn: a follow-up is abandoned when only the head’s pick was seen', () => {
   const host = makeHost();
   appendLog(host, [userRec('older turn'), turnEnd()]);
   assert.equal(register(host, { id: S, selected: [PICK] }), true);
