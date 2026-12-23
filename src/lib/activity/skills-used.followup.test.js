@@ -974,3 +974,19 @@ test('merged turn with background work: the later message with the extra pick re
     assert.deepEqual(reg.scan.merged_coverage.picked, [PICK, 'local:weekly-report']);
   }
 });
+
+test('merged turn R1: a follow-up is abandoned when only the head’s pick was seen', () => {
+  const host = makeHost();
+  appendLog(host, [userRec('older turn'), turnEnd()]);
+  assert.equal(register(host, { id: S, selected: [PICK] }), true);
+  assert.equal(register(host, { id: S2, selected: ['local:weekly-report'] }), true);
+  appendLog(host, [userRec(inbound()), queued(inbound(S2)), sendRec(), bgAgent(BG_A), turnEnd()]);
+  const { reg } = advance(host, S);
+  resolveTurnOutcome(reg, { dir: host.stateDir, now: clock, runStore: runStore(host) });
+  assert.equal(followable(reg, { runStore: runStore(host) }), true);
+  follow(host, reg);
+  appendLog(host, [idleWake(BG_A), skillRec('行程方案规划'), sendRec(), turnEnd()]);
+  const after = tickFollow(host);
+  assert.equal(after.follow.abandoned, 'picked_not_seen');
+  assert.equal(after.follow.result, null);
+});

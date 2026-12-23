@@ -204,7 +204,8 @@ test('the Agent replies only after the background work: first PUT (incomplete) o
 // OPENM-1734 R6: a later message of a merged turn that has its own background
 // work reports complete:false at once and is removed; whatever order the
 // reporter handles the messages in, the first message must still see its picks.
-for (const [label, later] of [
+for (const [label, later, headPicks = [PICK]] of [
+  ['R1 head has no picks', [['781234500000000172', ['local:weekly-report']]], []],
   ['msg2 (extra pick) handled first in the tick', [['781234500000000170', [PICK, 'local:weekly-report']]]],
   ['msg2 handled after msg1', [['781234500000000172', [PICK, 'local:weekly-report']]]],
   ['three messages, msg3 (extra pick) handled first', [['781234500000000173', [PICK]], ['781234500000000169', ['local:weekly-report']]]],
@@ -216,7 +217,7 @@ for (const [label, later] of [
       sourceMessageId: id, conversationId: CONV, orgId: ORG, memberId: AGENT, selectedSkillIds: sel,
       dir: host.dir, homeDir: host.home, zylosDir: host.zylosDir, now: t,
     }));
-    reg(S, [PICK]);
+    reg(S, headPicks);
     for (const [id, sel] of later) reg(id, sel);
     const queuedOf = (id) => ({ type: 'attachment', timestamp: ts(), uuid: `q${clock}`, attachment: { type: 'queued_command', commandMode: 'prompt', prompt: inbound(id) } });
     log(host, [userRec(inbound()), ...later.map(([id]) => queuedOf(id)),

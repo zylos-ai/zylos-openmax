@@ -1992,7 +1992,11 @@ function mergedPicks(reg, dir) {
   return { messages, picked, picksOf, withinLimits: members.length <= 20 && picked.length <= MAX_PREFERRED_SKILLS };
 }
 
-/** Name the lead once the first reply is known and persist the verdict for later messages. */
+/** Pick the first message with a delivered reply, waiting for the head's reply first.
+ * Within the limits, carry the turn's picks and merged IDs to the lead.
+ * A followable background turn keeps coverage on its head for the later report while its lead is still null.
+ * Beyond the limits or with legacy Core, picks outside the lead's own selection make the report incomplete (merged_picks).
+ */
 function settleMergedHead(reg, { dir, now }) {
   const scan = reg.scan;
   if (scan.merged_settled) return true;

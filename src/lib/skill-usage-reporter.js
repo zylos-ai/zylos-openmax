@@ -118,6 +118,8 @@ export function createSkillUsageReporter({
         await put();
       } catch (err) {
         if (err?.status !== 401) throw err;
+        // A 401 client.js did not cure (its one refresh is throttled per org):
+        // mint a fresh token and send once more; a second 401 is given up.
         warn?.(`skill-usage: report msg=${reg.source_message_id} got 401; re-acquiring the token and retrying once`);
         await reacquireToken(orgId, { force: true });
         await put();

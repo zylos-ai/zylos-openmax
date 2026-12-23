@@ -340,6 +340,30 @@ test('merged turn: a later pick loaded in an earlier turn decides skill_in_conte
   assert.deepEqual(coverage.mergedMessageIds, [S]);
 });
 
+test('merged turn R1: a later lead uses the head’s look-back for an open pick', () => {
+  for (const loadedEarlier of [false, true]) {
+    const host = makeHost();
+    appendLog(host, loadedEarlier ? EARLIER_WEATHER : [userRec('older turn'), turnEnd()]);
+    assert.equal(register(host, { id: S, selected: [WEATHER] }), true);
+    assert.equal(register(host, { id: S2, selected: [] }), true);
+    appendLog(host, [userRec(inbound()), queued(inbound(S2)), skillRec('weekly-report'), sendRec(S2), turnEnd()]);
+    for (const id of [S, S2]) assert.equal(advance(host, id).ended, true, id);
+    planFirstReply({ sourceMessageId: S2, convId: CONV, dir: host.stateDir }).settle('ok', '7913960000000000002');
+    const runStore = createRunStore({ dir: host.runsDir });
+    const head = readSkillTurn(S, { dir: host.stateDir });
+    resolveTurnOutcome(head, { dir: host.stateDir, now: head.scan.ended_at + 6 * 60 * 1000, runStore });
+    const lead = readSkillTurn(S2, { dir: host.stateDir });
+    assert.equal(lead.scan.ctx.status, 'skipped');
+    const { coverage, ...outcome } = resolveTurnOutcome(lead, { dir: host.stateDir, now: lead.scan.ended_at, runStore }).outcome;
+    if (loadedEarlier) {
+      assert.deepEqual(outcome, IN_CONTEXT);
+    } else {
+      assert.deepEqual(outcome, { complete: true, skillIds: ['local:weekly-report'], reasons: [] });
+      assert.deepEqual(coverage.mergedMessageIds, [S]);
+    }
+  }
+});
+
 // d518 「不适用」: the Agent read a picked skill, found it does not apply, said so and ran the marker. The scan
 // takes the declined skills from the CLI's own output in the call's result (OPENM-1903), so each helper ends
 // the call with what the real CLI prints for those operands (quotes removed as the shell would).
