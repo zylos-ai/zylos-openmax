@@ -707,7 +707,8 @@ test('Update refusals carry actionable owner replies and are each sent once', as
   const cases = [
     [finPath, stale, ['BASE_VERSION_STALE', /1\.4\.0.*fetch-version/, /1\.4\.0/]],
     [prepPath, refused(403, 'NOT_SKILL_OWNER'), ['NOT_SKILL_OWNER', /owner's own/, /只能修改/]],
-    [publishPath, refused(403, 'NOT_UPLOADER'), ['NOT_UPLOADER', /owner's own/, /只能修改/]],
+    [publishPath, refused(403, 'NOT_UPLOADER'), ['NOT_UPLOADER', /owner did not create.*same ID.*personal version may have been saved.*Do not retry or change the ID.*我创建的/s, /不是你创建的.*同 ID 专家.*个人货架上的版本可能已经更新.*我创建的/s]],
+    [publishPath, refused(403, 'NOT_UPLOADER'), ['NOT_UPLOADER', /owner's own.*Nothing was submitted/, /只能修改.*这次没有提交/], { personal: true }],
     [validatePath, refused(404, 'NOT_FOUND'), ['NOT_FOUND', /owner's own/, /只能修改/]],
     [prepPath, refused(403, 'AGENT_UPLOAD_DISABLED', { reason: 'existing_skill' }), unsupported],
     [finPath, unknownField, unsupported],
@@ -720,8 +721,8 @@ test('Update refusals carry actionable owner replies and are each sent once', as
     }, ['BASE_VERSION_STALE', /1\.4\.0.*fetch-version/, /1\.4\.0/]],
   ];
   const s = await setup(t);
-  for (const [endpoint, response, [code, message, ownerReply]] of cases) {
-    await t.test(`${endpoint}: ${response.problem?.code ?? code} ${response.problem?.reason ?? ''}`, async () => {
+  for (const [endpoint, response, [code, message, ownerReply], options] of cases) {
+    await t.test(`${endpoint}: ${response.problem?.code ?? code} ${response.problem?.reason ?? ''}${options?.personal ? ' on the personal shelf' : ''}`, async () => {
       const before = s.fake.market().length;
       const skill = endpoint === prepPath || endpoint === finPath;
       if (endpoint === finPath) {
@@ -730,7 +731,7 @@ test('Update refusals carry actionable owner replies and are each sent once', as
       }
       s.fake.script('POST', endpoint, response);
       assert.notEqual(await s.run(skill ? 'submit-skill' : 'submit-template', skill ? s.skill : s.manifest, {
-        json: true, baseVersionId: U(3), ...(skill ? { skillId: U(1) } : { templateId: U(4), dryRun: endpoint === validatePath }),
+        json: true, baseVersionId: U(3), ...options, ...(skill ? { skillId: U(1) } : { templateId: U(4), dryRun: endpoint === validatePath }),
       }), 0);
       const result = JSON.parse(s.out.at(-1));
       assert.equal(result.error, code);
