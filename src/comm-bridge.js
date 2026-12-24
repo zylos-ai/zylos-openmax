@@ -241,8 +241,8 @@ const activity = createActivity({
   readGroupEvents: (group, query) => (groupEventsReader ??= createGroupEventsReader({
     dashboard: dashboardClient, port: () => getDashboardPort(),
   }))(group, query),
-  // No groups.read grant: cards show status only; the owner is told once per
-  // plugin version how to grant it.
+  // Without groups.read, cards show status only. When activity is explicitly
+  // enabled, the owner is told once per plugin version how to grant it.
   onGroupsReadDenied: () => {
     void processImOwnerNotice({ slug: 'openmax' }, groupsReadNotice()).catch(() => warn('groups.read notice failed'));
   },

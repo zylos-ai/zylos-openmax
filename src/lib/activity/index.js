@@ -199,8 +199,8 @@ export function createActivity({
   // Multi-session hosts: (group, query) → group-events.js result (comm-bridge
   // binds it to the shared Dashboard client).
   readGroupEvents,
-  // Core refused a group read with 403 (no `groups.read` grant): comm-bridge
-  // tells the owner (once per plugin version).
+  // On 403 API_NOT_ALLOWED (missing `groups.read`), comm-bridge tells the
+  // owner once per plugin version when activity is explicitly enabled.
   onGroupsReadDenied,
   stepSource,
 } = {}) {
