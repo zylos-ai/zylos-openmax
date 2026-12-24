@@ -1066,26 +1066,31 @@ test('a Core event gap overrides a missing grant in either order and stays on di
   }
 });
 
-test('a continuation inherits and persists the missing-grant reason', async () => {
-  const h = setup();
-  const { runId, c4Id } = h.newRun();
-  h.core.prompt(GA);
-  h.core.deliver(GA, c4Id);
-  h.core.tool(GA, 'a1', 'Before reply');
-  await h.poll();
-  await h.poll();
-  h.core.fail(NO_GRANT);
-  await h.poll();
-  assert.equal(h.store.readRun(runId).status_only_reason, 'access_denied');
-  h.core.heal();
-  h.replied(runId);
-  h.core.tool(GA, 'a2', 'After reply');
-  await h.poll();
-  const cont = [...h.a.attribution.runs.values()].find((run) => run.continues === runId);
-  assert.ok(cont, 'created a continuation');
-  const saved = h.store.readRun(cont.run_id);
-  assert.equal(saved.status_only, true);
-  assert.equal(saved.status_only_reason, 'access_denied');
+test('a continuation inherits and persists the parent run’s status-only reason', async () => {
+  for (const [failure, expected] of [
+    [NO_GRANT, 'access_denied'],
+    [{ ok: false, reason: 'not_found', status: 404 }, 'not_found'],
+  ]) {
+    const h = setup();
+    const { runId, c4Id } = h.newRun();
+    h.core.prompt(GA);
+    h.core.deliver(GA, c4Id);
+    h.core.tool(GA, 'a1', 'Before reply');
+    await h.poll();
+    await h.poll();
+    h.core.fail(failure);
+    await h.poll();
+    assert.equal(h.store.readRun(runId).status_only_reason, expected);
+    h.core.heal();
+    h.replied(runId);
+    h.core.tool(GA, 'a2', 'After reply');
+    await h.poll();
+    const cont = [...h.a.attribution.runs.values()].find((run) => run.continues === runId);
+    assert.ok(cont, 'created a continuation');
+    const saved = h.store.readRun(cont.run_id);
+    assert.equal(saved.status_only, true);
+    assert.equal(saved.status_only_reason, expected);
+  }
 });
 
 test('two session groups with open runs at once: each run gets only its own group\'s steps', async () => {
