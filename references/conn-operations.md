@@ -356,6 +356,8 @@ fields (`oauth_*` / `api_key_*`), `is_enabled`, `oauth_callback_url`,
 `created_at`, … (same item shape `conn.app_create` / `conn.app_update` return).
 
 ### conn.app_update
+
+For HTTP API key connectors, set `api_key_auth_style` to `bearer` or `basic` on create, update, or import. Basic uses the standard Authorization header. Enter the username and password when creating the connection.
 Update your own custom connector application (ownership-gated).
 
 ```bash
