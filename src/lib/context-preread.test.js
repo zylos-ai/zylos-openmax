@@ -380,3 +380,19 @@ test('a reply filled to max_bytes with transcript-length lines still fits once i
     assert.ok(srv.requests[0].max_bytes < maxBytes - 512);
   } finally { await srv.close(); }
 });
+
+test('bridge: the order lock is released however the message ends, not only after the forward', () => {
+  const src = fs.readFileSync(new URL('../comm-bridge.js', import.meta.url), 'utf8');
+  const at = src.indexOf('await inboundOrder.acquire(');
+  assert.ok(at > 0);
+  // Right after the acquire statement comes the try (comments and declarations only in between).
+  const after = src.slice(src.indexOf(';', at) + 1, src.indexOf('try {', at));
+  const stmts = after.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('//'));
+  assert.ok(stmts.every((l) => /^let \w+;$/.test(l)), `statements before the try: ${stmts.join(' | ')}`);
+  // That try ends in a finally that releases, after the forward.
+  const fwd = src.indexOf('result = await forwardInbound(endpoint', at);
+  const fin = src.indexOf('} finally {', at);
+  assert.ok(fwd > 0 && fin > fwd);
+  assert.match(src.slice(fin, fin + 200), /releaseOrder\(\);/);
+  assert.equal(src.slice(at, fin).split('releaseOrder()').length, 1, 'no early release before the finally');
+});
