@@ -55,7 +55,10 @@ import {
 } from './lib/skill-usage-reporter.js';
 import { workflowRefOf } from './lib/wf-context.js';
 import { genericAgentContextItems } from './lib/message-context.js';
-import { prereadForMessage, isDmRecord, createOrderLock, DEFAULT_TIMEOUT_MS as PREREAD_DEFAULT_TIMEOUT_MS } from './lib/context-preread.js';
+import {
+  prereadForMessage, wantsPreread, prereadRoomEstimate, isDmRecord, createOrderLock,
+  DEFAULT_TIMEOUT_MS as PREREAD_DEFAULT_TIMEOUT_MS,
+} from './lib/context-preread.js';
 import { answerDepthOf } from './lib/answer-depth.js';
 import { quoteExcerptOf, quoteItemsOf, quotedMessageText } from './lib/quote-excerpt.js';
 import { chatHistoryOf, isChatHistory, FORWARDED_CONVERSATION } from './lib/forwarded.js';
@@ -1510,29 +1513,40 @@ function makeOrgMessageHandler(orgConfig, sessionRef, inboxLedger, wsRef, receip
     // item, read before the envelope is built and passed in through opts.
     // Only in a DM whose conversation record was really fetched (fail closed:
     // the envelope treats an unknown type as dm), only from a human member,
-    // never on a sync replay. A DM's messages keep their order into C4 while
-    // one waits (inboundOrder); the longest wait is the preread limit plus
-    // the forward. Groups are not held.
+    // never on a sync replay. Only a message that is preread, or one that
+    // arrives while another of its DM is, takes the order lock (so it reaches
+    // C4 after the earlier one); every other message runs exactly as before.
+    // The longest wait is the preread limit plus the forward margin.
     const prereadTimeoutMs = Number.isInteger(config.context_preread?.timeout_ms) && config.context_preread.timeout_ms > 0
       ? config.context_preread.timeout_ms : PREREAD_DEFAULT_TIMEOUT_MS;
-    const prereadDm = isDmRecord(replyConv);
-    const releaseOrder = prereadDm
+    const senderFacts = senderMemberFrom(msg);
+    const prereadItems = genericAgentContextItems(msg);
+    const prereadFacts = {
+      isDm: isDmRecord(replyConv),
+      viaSync: notification._via === 'sync',
+      senderKind: senderFacts?.kind,
+      senderMemberId: senderFacts?.memberId,
+      conversationId: contextConversationId,
+      messageId: replyTarget.cardMessageId || msg.id,
+    };
+    const willPreread = wantsPreread(prereadItems, prereadFacts);
+    const releaseOrder = prereadFacts.isDm && (willPreread || inboundOrder.busy(replyConvId))
       ? await inboundOrder.acquire(replyConvId, prereadTimeoutMs + PREREAD_FORWARD_MARGIN_MS)
       : () => {};
-    const senderFacts = senderMemberFrom(msg);
     let preread = [];
-    try {
-      preread = await prereadForMessage(genericAgentContextItems(msg), {
-        isDm: prereadDm,
-        viaSync: notification._via === 'sync',
-        senderKind: senderFacts?.kind,
-        senderMemberId: senderFacts?.memberId,
-        conversationId: contextConversationId,
-        messageId: replyTarget.cardMessageId || msg.id,
-      }, { timeoutMs: prereadTimeoutMs });
-    } catch (e) {
-      // prereadForMessage never rejects by design; keep the message moving if it does.
-      warn(`[${orgConfig.slug}] preread failed msg=${msg.id}:`, e.message);
+    if (willPreread) {
+      try {
+        preread = await prereadForMessage(prereadItems, prereadFacts, {
+          timeoutMs: prereadTimeoutMs,
+          maxBytes: prereadRoomEstimate({
+            hasForward: !!chatHistoryOf(msg),
+            contentBytes: Buffer.byteLength(displayContent || '', 'utf8'),
+          }),
+        });
+      } catch (e) {
+        // prereadForMessage never rejects by design; keep the message moving if it does.
+        warn(`[${orgConfig.slug}] preread failed msg=${msg.id}:`, e.message);
+      }
     }
     if (preread.length) {
       log(`[${orgConfig.slug}] preread msg=${msg.id} ${preread.map((r) => `${r.type}=${r.result}`).join(' ')}`);
@@ -1607,10 +1621,14 @@ function makeOrgMessageHandler(orgConfig, sessionRef, inboxLedger, wsRef, receip
 
     registerConvOrg(msg.conversation_id, orgConfig.org_id, convRecordFields(conv));
     if (replyConvId !== msg.conversation_id) registerConvOrg(replyConvId, orgConfig.org_id, convRecordFields(replyConv));
-    const result = await forwardInbound(endpoint, run ? run.marker + body : body, inboundPriority(msg), caps, delivery?.session);
-    // The next message of this DM may go now. A throw anywhere before this
-    // line is covered by the hold's own time bound (inboundOrder).
-    releaseOrder();
+    let result;
+    try {
+      result = await forwardInbound(endpoint, run ? run.marker + body : body, inboundPriority(msg), caps, delivery?.session);
+    } finally {
+      // The next message of this DM may go now. A throw before the forward is
+      // covered by the hold's own time bound (inboundOrder).
+      releaseOrder();
+    }
     // Skills used (OPENM-1396): a turn Core surely never got (not_stored,
     // no_group, failed with c4-receive never started) is dropped; any other
     // outcome (sent, stored, or unsure: uncertain / unknown / failed) keeps

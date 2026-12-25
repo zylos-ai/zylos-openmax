@@ -197,7 +197,7 @@ test('every element the inbound envelope writes is a type that cannot be rendere
       wfRef: { 'workflow-id': 'wf-1', page: 'detail' }, answerDepth: 'deep',
       deliverySession: 'svc-wf-butler',
       agentContext: genericAgentContextItems(msgWith([PAGE])),
-      preread: [{ type: 'live-call', result: 'ok', text: '0:01 小张：早', callId: 'call_1' }],
+      preread: [{ type: 'live-call', result: 'ok', text: '0:01 小张：早', label: '这通通话', idAttr: 'call-id', id: 'call_1' }],
       cardExpiryChange: { expiresAt: '2026-12-20T10:00:00Z' },
       quoteItems: [{ kind: 'chat-message', id: 'm-9', n: 1, text: '早', note: 'n' },
         { kind: 'chat-message', id: 'm-8', n: 2, recalled: true }],
