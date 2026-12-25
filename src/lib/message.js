@@ -538,7 +538,7 @@ export function formatInboundForC4(conv, sender, current, recent = [], opts = {}
   // authorization. Structural for the same reason as the elements above.
   const generic = formatAgentContext(agentContext);
   if (generic) header += `${generic}\n`;
-  // Component preread (#336): the content behind an agent-context item, read
+  // Component preread: the content behind an agent-context item, read
   // by the bridge before this call. Rendered last (below), into the room the
   // rest of the envelope and a merged forward leave; this is where it goes.
   const prereadAt = header.length;

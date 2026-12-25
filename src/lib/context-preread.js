@@ -1,5 +1,5 @@
 /**
- * Component-declared agent-context preread (zylos-live #336).
+ * Component-declared agent-context preread.
  *
  * An installed component may declare that it can read the content behind one
  * agent-context type (for example `live-call`: the call a DM sentence refers
@@ -22,7 +22,7 @@
  * a message in a DM (or DM topic) from a human member, judged from the
  * conversation record the bridge fetched (isDmRecord: no record, no preread),
  * never from message metadata; not for a message replayed by catch-up sync
- * (v1 limits, #336 notes 640100 / 640101; the reading tool still covers
+ * (v1 limits; the reading tool still covers
  * those). `sources` says where items of the type come from, as they really
  * do; it is not the security boundary (a DM item is usually `client`). What
  * keeps one person from reading another's content is the provider checking
@@ -67,7 +67,7 @@ export const SOCKET_FILE = 'context.sock';
 export const PREREAD_MAX_BYTES = 32 * 1024;
 export const PREREAD_MIN_BYTES = 2 * 1024;
 // Default for config `context_preread.timeout_ms`. Normal reads take ~0.3 s
-// (INT, n=5: p50 319 / p95 395 ms, #336 note 640099); only a failure waits
+// (test environment, n=5: p50 319 / p95 395 ms); only a failure waits
 // the full limit. To be tightened once 50 samples are in.
 export const DEFAULT_TIMEOUT_MS = 4000;
 const MAX_TIMEOUT_MS = 10000;

@@ -890,7 +890,7 @@ async function shouldHandleMessage(msg, conv, orgConfig) {
 // =============================================================================
 
 // Order of one DM's messages into C4 while one waits on its component preread
-// (#336, context-preread.js createOrderLock).
+// (context-preread.js createOrderLock).
 const inboundOrder = createOrderLock();
 // What a hold may take beyond the preread itself: formatting and the
 // c4-receive spawn.
@@ -1509,7 +1509,7 @@ function makeOrgMessageHandler(orgConfig, sessionRef, inboxLedger, wsRef, receip
         memberId: orgConfig.self?.member_id, selectedSkillIds,
       });
 
-    // Component preread (#336): the content behind a declared agent-context
+    // Component preread: the content behind a declared agent-context
     // item, read before the envelope is built and passed in through opts.
     // Only in a DM whose conversation record was really fetched (fail closed:
     // the envelope treats an unknown type as dm), only from a human member,
