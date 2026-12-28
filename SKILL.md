@@ -343,7 +343,7 @@ Each `references/` file binds like this file.
 | `reply-cards.md` | cards, forms, files, structured messages, receipts |
 | `session-groups.md` | sending to or working in another conversation |
 | `conn-guardrails.md` | connector writes, confirmation, authorization, custom connectors |
-| `message-context.md` | bridge elements, `proj://` / `issue://`, orgs, IDs |
+| `message-context.md` | bridge elements, `proj://` / `issue://` / `kb://`, orgs, IDs |
 | `task-lifecycle.md` | Issue-backed work: flows, states, guardrails, Lead ↔ Worker |
 | `common-mistakes.md` | CLI errors, API degradation, deleted KB |
 | `access-control.md` | DM / group policy, System Member events, mentions |

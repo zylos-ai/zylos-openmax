@@ -107,10 +107,14 @@ test('formats knowledge base page references with the unescaped title snapshot',
 });
 
 test('accepts bare page references and rejects noncanonical page IDs', () => {
-  assert.deepEqual(extractWorkReferences(`kb://${PROJECT_ID} kb://${ISSUE_ID}-extra kb://bad`), [{
+  const references = extractWorkReferences(`kb://${PROJECT_ID} kb://${ISSUE_ID}-extra kb://bad`);
+  assert.deepEqual(references, [{
     kind: 'kb-page',
     id: PROJECT_ID,
     uri: `kb://${PROJECT_ID}`,
     label: '',
   }]);
+  assert.ok(formatWorkReferenceContext(references).includes(
+    `<kb-page id="${PROJECT_ID}" uri="kb://${PROJECT_ID}" label="" />`,
+  ));
 });
