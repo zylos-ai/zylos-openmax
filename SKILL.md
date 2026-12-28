@@ -230,6 +230,8 @@ Connecting Feishu / Lark / DingTalk / WeCom to this Agent as an inbound channel 
 
 `proj://` / `issue://` references set this turn's context only: they start no work and grant no permission. `issue://` continues that Issue (no New-Issue Intake, no duplicate); `proj://` only fixes the Project. Full rules: [Message Context](references/message-context.md).
 
+For `kb://` page references, follow [Message Context](references/message-context.md#work-object-references) to read the page with your own identity or cite it in a reply.
+
 **Trigger (do this for every message)**: after the automation routes above, apply these rules.
 
 - **Chat / Q&A** → answer directly.
