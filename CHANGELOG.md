@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Explain when an expert version may have been saved to the personal shelf after an organization submission is refused (#528).
+- Clarify what the Agent tells the owner when the organization refuses an update to an existing expert (#528).
 
 ## [2.46.0] - 2026-12-25
 
