@@ -63,7 +63,7 @@ The `proj://<uuid>` and `issue://<uuid>` in a message are canonical references t
 - `proj://` only confirms the Project context. It is not itself a task: classify the rest of the message by the Trigger below; if the human asks for an Issue, the Project is already explicit and there is no need to ask again about the owning Project. (「proj://X 总结一下进度」 gets a direct answer without a card.)
 - When multiple references make the goal unclear, or a referenced object conflicts with the request content, confirm with the user first.
 
-A knowledge base page reference uses `kb://<uuid>`. The bridge adds a `<kb-page id="…" uri="…" label="…" />` item to `<work-references>`. The label is the title snapshot from the message. Use the page ID and your own Agent Principal to call `kb.page_get {pageId, includeBody?}` when you need current details or content. If it returns 404, say the page does not exist or you cannot read it. If you reference a page in your reply, use the current title returned by `kb.page_get` and write `[#title](kb://<uuid>)`, escaping `[`, `]`, and `\` in the title with a backslash.
+A knowledge base page reference uses `kb://<uuid>`. The bridge adds a `<kb-page id="…" uri="…" label="…" />` item to `<work-references>`. The label is the title snapshot from the message. Use the page ID and your own Agent Principal to call `kb.page_get {pageId, includeBody?}` when you need current details or content. If it returns 404, say the page does not exist or you cannot read it. Do not infer its contents from the title snapshot. If you reference a page in your reply, use the current title returned by `kb.page_get` and write `[#title](kb://<uuid>)`, escaping `[`, `]`, and `\` in the title with a backslash.
 
 ## Efficiency Shortcuts
 
