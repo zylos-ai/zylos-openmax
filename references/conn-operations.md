@@ -359,7 +359,7 @@ fields (`oauth_*` / `api_key_*`), `is_enabled`, `oauth_callback_url`,
 
 ### conn.app_update
 
-Update your own custom connector application (ownership-gated). See [conn.app_create](#connapp_create) for `api_key_auth_style`. While the connector has connections (including other members' personal ones), an update that changes `api_key_auth_style`, `api_key_location` or `api_key_header_name` is refused with 409 `CONNECT_APP_HAS_CONNECTIONS`; delete those connections first, then reconnect after the change.
+Update your own custom connector application (ownership-gated). See [conn.app_create](#connapp_create) for `api_key_auth_style`. While the connector has connections (including other members' personal ones), an update that changes `api_key_auth_style`, `api_key_location` or `api_key_header_name` is refused with HTTP 409. Each connection's owner deletes it on the connections page first; reconnect after the change.
 
 ```bash
 node src/cli/conn.js conn.app_update '{"applicationId":"cb4e4f15-...","display_name":"Acme CRM","category":"sales","is_enabled":false}'
