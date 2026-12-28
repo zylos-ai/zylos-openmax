@@ -46,7 +46,7 @@ export function formatWorkReferenceContext(references) {
   if (!Array.isArray(references) || references.length === 0) return '';
   const items = references.slice(0, MAX_WORK_REFERENCES).map((reference) => {
     const tag = reference.kind === 'kb-page' ? 'kb-page' : reference.kind === 'project' ? 'project' : 'issue';
-    const label = reference.label || tag === 'kb-page'
+    const label = (reference.label || tag === 'kb-page')
       ? ` label="${escapeXmlAttribute(reference.label)}"`
       : '';
     return `  <${tag} id="${escapeXmlAttribute(reference.id)}" uri="${escapeXmlAttribute(reference.uri)}"${label} />`;
