@@ -707,7 +707,11 @@ test('Update refusals carry actionable owner replies and are each sent once', as
   const cases = [
     [finPath, stale, ['BASE_VERSION_STALE', /1\.4\.0.*fetch-version/, /1\.4\.0/]],
     [prepPath, refused(403, 'NOT_SKILL_OWNER'), ['NOT_SKILL_OWNER', /owner's own/, /只能修改/]],
-    [publishPath, refused(403, 'NOT_UPLOADER'), ['NOT_UPLOADER', /same ID/, /同 ID/]],
+    [publishPath, refused(403, 'NOT_UPLOADER'), [
+      'NOT_UPLOADER',
+      /did not create the expert.*same ID.*personal version may have been saved.*Do not retry or change the ID.*我的 › 我创建的/,
+      /不是你创建的.*同 ID.*个人货架上的版本可能已经更新.*我的 › 我创建的/,
+    ]],
     [publishPath, refused(403, 'NOT_UPLOADER'), ['NOT_UPLOADER', /owner's own.*Nothing was submitted/, /只能修改.*这次没有提交/], { personal: true }],
     [validatePath, refused(404, 'NOT_FOUND'), ['NOT_FOUND', /owner's own/, /只能修改/]],
     [prepPath, refused(403, 'AGENT_UPLOAD_DISABLED', { reason: 'existing_skill' }), unsupported],

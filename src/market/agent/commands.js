@@ -282,8 +282,7 @@ export async function runSubmitCommand(cmd, arg, opts, { config, dataDir, print,
       })
       : await submitTemplate({ http, orgId, manifest: local.manifest, templateId: opts.templateId, baseVersionId: opts.baseVersionId, changelog: opts.changelog, categoryId: opts.categoryId, icon: local.icon, scope, sleep });
   } catch (err) {
-    const orgTemplateUpdateConflict = local.kind === 'template' && scope !== SCOPE_PERSONAL
-      && opts.templateId != null && err.code === 'NOT_UPLOADER';
+    const orgTemplateUpdateConflict = scope !== SCOPE_PERSONAL && opts.templateId != null && err.code === 'NOT_UPLOADER';
     const say = failureReply(err, orgTemplateUpdateConflict);
     const guidance = explainSubmitError(err, orgTemplateUpdateConflict);
     const message = `${guidance}${say && !opts.json ? `. Tell the owner, for example: 「${say}」` : ''}`;
