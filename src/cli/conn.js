@@ -2981,8 +2981,8 @@ Applications
   conn.callback       {}                                        # platform OAuth callback URL to register in the provider's OAuth app
 
 Applications (custom connector management)
-  conn.app_create     {display_name, connector_kind?, auth_type, api_key_auth_style?, slug?, ...} # create a custom connector application (slug optional — server-generated when omitted; connector_kind http (default)|mcp; auth_type api_key|oauth2 for http (alias provider_type) — mcp: no auth_type, provider_type defaults to api_key)
-  conn.app_update     {applicationId, api_key_auth_style?, ...optional}              # update your own custom connector (slug/provider_type immutable; OAuth id/secret/scopes updatable)
+  conn.app_create     {display_name, connector_kind?, auth_type, api_key_auth_style? (bearer|basic), slug?, ...} # create a custom connector application (slug optional — server-generated when omitted; connector_kind http (default)|mcp; auth_type api_key|oauth2 for http (alias provider_type) — mcp: no auth_type, provider_type defaults to api_key)
+  conn.app_update     {applicationId, api_key_auth_style? (bearer|basic), ...optional}                           # update your own custom connector (slug/provider_type immutable; OAuth id/secret/scopes updatable)
   conn.actiondef_list   {applicationId}                         # list an app's HTTP action definitions
   conn.actiondef_create {applicationId, name, method, url_template, description, headers?, encoding?, input_schema?}  # description REQUIRED
   conn.actiondef_update {applicationId, actionId, method?, url_template?, description?, headers?, encoding?, input_schema?}

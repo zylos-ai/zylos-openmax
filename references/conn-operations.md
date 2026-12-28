@@ -286,7 +286,7 @@ Two invariants hold for every verb here (they mirror the rest of `conn.*`):
 ### conn.app_create
 Create a custom connector application.
 
-For HTTP API key connectors, set `api_key_auth_style` to `bearer` or `basic`. The CLI sets `api_key_location: "header"` and `api_key_header_name: "Authorization"` for Basic. Enter the username and password when creating the connection.
+For HTTP API key connectors, `api_key_auth_style` (optional) is `bearer` or `basic`. The CLI sets `api_key_location: "header"` and `api_key_header_name: "Authorization"` for Basic. With Basic, the user enters their username and password on the connections page when connecting; never ask for them in chat.
 
 ```bash
 node src/cli/conn.js conn.app_create '{"slug":"acme","display_name":"Acme","auth_type":"api_key","api_key_location":"header","api_key_header_name":"X-Api-Key","category":"crm"}'
@@ -359,7 +359,7 @@ fields (`oauth_*` / `api_key_*`), `is_enabled`, `oauth_callback_url`,
 
 ### conn.app_update
 
-Update your own custom connector application (ownership-gated). See [conn.app_create](#connapp_create) for `api_key_auth_style`.
+Update your own custom connector application (ownership-gated). See [conn.app_create](#connapp_create) for `api_key_auth_style`. While the connector has connections (including other members' personal ones), an update that changes `api_key_auth_style`, `api_key_location` or `api_key_header_name` is refused with 409 `CONNECT_APP_HAS_CONNECTIONS`; delete those connections first, then reconnect after the change.
 
 ```bash
 node src/cli/conn.js conn.app_update '{"applicationId":"cb4e4f15-...","display_name":"Acme CRM","category":"sales","is_enabled":false}'
