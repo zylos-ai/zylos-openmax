@@ -105,7 +105,7 @@ import { gatherRecentContext } from './lib/conversation-context.js';
 import { checkForUpdates, notifyUpgradeComplete, startAutoUpgradeSchedule } from './lib/auto-upgrade.js';
 import { createMetricsReporter, createMetricsReadinessEvaluator } from './lib/metrics-reporter.js';
 import { createChannelLivenessReporter } from './lib/channel-liveness-reporter.js';
-import { createDashboardClient, createDashboardSocket, persistKeyToConfigSection } from './lib/dashboard-client.js';
+import { createDashboardClient, createDashboardSocket, persistKeyToConfigSection, GROUPS_KEY_NAME } from './lib/dashboard-client.js';
 import { createGroupLauncher, LAUNCH_TIMEOUT_MS } from './lib/group-launch.js';
 import { readCoreVersion } from './lib/core-version.js';
 import { getDashboardPort } from './lib/dashboard-address.js';
@@ -526,7 +526,7 @@ function getGroupLauncher() {
     dashboardSocket,
     log, warn,
     dashboardApiKey: config.groupLaunch?.dashboardApiKey || '',
-    keyName: 'openmax-groups',
+    keyName: GROUPS_KEY_NAME,
     keyScope: 'groups.read,groups.control,groups.settings',
     persistKey: persistKeyToConfigSection('groupLaunch'),
     configKey: 'groupLaunch.dashboardApiKey',

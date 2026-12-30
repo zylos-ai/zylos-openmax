@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isOrgOrMemberId } from './ids.js';
+import { COMPONENT_NAME as INSTALL_NAME } from '../lib/component-name.js';
 import { deriveFromOpenmax, readOpenmaxConfig } from './openmax-config.js';
 
 export const COMPONENT_NAME = 'om-marketplace-client';
@@ -46,9 +47,10 @@ export function zylosDirOf(env = process.env) {
   return path.resolve(env.ZYLOS_DIR || path.join(env.HOME || os.homedir(), 'zylos'));
 }
 
-// The module keeps its state inside the openmax component's data directory.
+// The module keeps its state inside the data directory of the component it is installed as (`openmax` by default),
+// so two installs on one host share neither state nor the Dashboard key file.
 export function defaultDataDir(env = process.env) {
-  return path.join(zylosDirOf(env), 'components', HOST_SKILL, 'market');
+  return path.join(zylosDirOf(env), 'components', INSTALL_NAME, 'market');
 }
 
 export function resolveDataDir(env = process.env) {

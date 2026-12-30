@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { MAX_FALLBACK_BYTES, RESERVED_METADATA_KEYS, utf8Bytes } from './limits.js';
+import { COMPONENT_NAME } from '../../lib/component-name.js';
 
 export const IM_TIMEOUT_MS = 30_000;
 // First openmax release whose comm.send takes noRun.
@@ -34,7 +35,7 @@ export class ImError extends Error {
   }
 }
 
-export const openmaxDir = (zylosDir) => path.join(zylosDir, '.claude', 'skills', 'openmax');
+export const openmaxDir = (zylosDir) => path.join(zylosDir, '.claude', 'skills', COMPONENT_NAME);
 export const openmaxCommCli = (zylosDir) => path.join(openmaxDir(zylosDir), 'src', 'cli', 'comm.js');
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)/;

@@ -46,6 +46,7 @@ import { SETUP_PENDING_FILE, defaultDataDir, resolveDataDir, zylosDirOf } from '
 import { checkStandaloneGuard, describeGuard } from '../../src/market/guard.js';
 import { writeJsonAtomic } from '../../src/market/state.js';
 import { SERVICE_NAME as STANDALONE_SERVICE } from '../../src/market/service.js';
+import { openmaxConfigPath } from '../../src/market/openmax-config.js';
 
 export const PREFIX = '[openmax market]';
 export const OPENMAX_SERVICE = 'zylos-openmax';
@@ -83,7 +84,7 @@ function clearSetupPending(dataDir) {
 // config at start).
 export function marketMode(zylosDir) {
   try {
-    const data = JSON.parse(fs.readFileSync(path.join(zylosDir, 'components', 'openmax', 'config.json'), 'utf8'));
+    const data = JSON.parse(fs.readFileSync(openmaxConfigPath(zylosDir), 'utf8'));
     return data?.market?.mode === 'off' ? 'off' : 'auto';
   } catch {
     return 'auto';

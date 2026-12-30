@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SANDBOX_DASHBOARD_PORT } from '../lib/dashboard-address.js';
 import { isSandboxed } from '../lib/sandbox.js';
+import { COMPONENT_NAME } from '../lib/component-name.js';
 import { sendJson } from './http.js';
 import { readJson, writeJsonAtomic } from './state.js';
 import { usesSessionGroups } from './zylos-mode.js';
@@ -19,7 +20,7 @@ export const DEFAULT_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 // After a failed exchange no request is made for this long, doubling per failure up to EXCHANGE_BACKOFF_MAX_MS.
 export const EXCHANGE_BACKOFF_MIN_MS = 60 * 1000;
 export const EXCHANGE_BACKOFF_MAX_MS = 30 * 60 * 1000;
-export const KEY_NAME = 'openmax-market';
+export const KEY_NAME = `${COMPONENT_NAME}-market`;
 export const KEY_SCOPE = 'groups.read,groups.control';
 // A group is restarted only after it has been idle this long.
 export const RESTART_IDLE_MIN_SECONDS = 5;

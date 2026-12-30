@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveDataDir } from './config.js';
+import { COMPONENT_NAME } from '../lib/component-name.js';
 import {
   INJECT_MAX_TOKENS, SHARD_BUDGET, SHARD_HEADER_RESERVE, SLOT_COUNT, defaultZylosDir, estimateTokens, parseRole, readSlots, roleLines,
 } from './shards.js';
@@ -13,7 +14,7 @@ const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 // Written by the client at the start of every template section; never taken from the template.
 export const PRIORITY_LINE = 'Priority: organization rules > this template > your own habits. When they conflict, follow the higher one.';
-const SHELL_MARKET_DIR = '${ZYLOS_DIR:-$HOME/zylos}/components/openmax/market';
+const SHELL_MARKET_DIR = `\${ZYLOS_DIR:-$HOME/zylos}/components/${COMPONENT_NAME}/market`;
 
 export function displayDataDir(dataDir, env = process.env) {
   return env.ZYLOS_DIR === '/zylos' ? SHELL_MARKET_DIR : dataDir;
