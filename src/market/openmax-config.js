@@ -4,11 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isOrgOrMemberId } from './ids.js';
+import { COMPONENT_NAME } from '../lib/component-name.js';
 
 const MAX_BYTES = 1024 * 1024;
 
 export function openmaxConfigPath(zylosDir) {
-  return path.join(zylosDir, 'components', 'openmax', 'config.json');
+  return path.join(zylosDir, 'components', COMPONENT_NAME, 'config.json');
 }
 
 const inside = (child, parent) => child === parent || child.startsWith(parent + path.sep);

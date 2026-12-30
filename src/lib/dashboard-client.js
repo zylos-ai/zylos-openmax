@@ -23,6 +23,9 @@
  * most ONCE per client (success or fail — no rotate-loops); if the CLI is
  * missing/fails/unparseable, or a provisioned key is still rejected, the
  * client warns once and goes quiet until restart.
+ * The `openmax-` prefix of both key names here is the installed component name
+ * (component-name.js): a second copy `<name>` uses `<name>-metrics` /
+ * `<name>-groups`.
  *
  * One client per key name and process: the comm-bridge daemon creates the
  * metrics client once and hands it to every reader, so they share one session
@@ -50,6 +53,7 @@ import { updateConfig } from './config.js';
 
 import { isSandboxed, zylosDir } from './sandbox.js';
 import { SANDBOX_DASHBOARD_PORT } from './dashboard-address.js';
+import { COMPONENT_NAME } from './component-name.js';
 export const DASHBOARD_FETCH_TIMEOUT_MS = 5000;
 const TOKEN_EXPIRY_MARGIN_MS = 30_000;
 
@@ -57,7 +61,9 @@ const TOKEN_EXPIRY_MARGIN_MS = 30_000;
 // store directly, no HTTP auth involved). Overridable via `apiKeyCliPath` for
 // tests / nonstandard layouts.
 const DEFAULT_API_KEY_CLI = path.join(zylosDir(), '.claude/skills/dashboard/scripts/api-key.js');
-const PROVISION_KEY_NAME = 'openmax-metrics';
+// Named after the component, so two installs on one host keep separate keys.
+const PROVISION_KEY_NAME = `${COMPONENT_NAME}-metrics`;
+export const GROUPS_KEY_NAME = `${COMPONENT_NAME}-groups`;
 const PROVISION_KEY_SCOPE = 'read';
 const DEFAULT_PURPOSE = 'runtime-metrics and task inventory';
 const KEY_LINE_RE = /^(?:Key|New key): (zylos_ak_\S+)$/m;
@@ -373,7 +379,7 @@ export function createDashboardClient({
         ...init, redirect: 'error', ...(body === undefined ? {} : { headers: jsonHeaders }),
       }, { readBody, timeoutMs });
     }
-    const groupRequest = keyName === 'openmax-groups';
+    const groupRequest = keyName === GROUPS_KEY_NAME;
     const scheduleRequest = /^\/api\/schedules(?:[/?]|$)/.test(pathname);
     if (groupRequest) await refreshGrants();
     if (useSocket()) {

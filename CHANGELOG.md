@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Two installs of the plugin on one host no longer rotate or revoke each other's Dashboard keys (#529).** Key names, the market data dir and the config the market module reads are named after the installed component (`<name>-metrics`, `<name>-groups`, `<name>-market`, `components/<name>/`). The default `openmax` install keeps its names and paths, so existing keys keep working. A second copy that relied on the shared names gets keys under its own name the next time it has to provision one.
+
 ## [2.47.0] - 2026-12-29
 
 ### Summary
