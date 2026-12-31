@@ -28,3 +28,16 @@ test('a topic root is resolved by topic and root ID in both live and replay path
     conversation_id: 'system', trigger_message_id: '456',
   });
 });
+
+test('unreadable group messages from other senders are candidates for run lookup', () => {
+  const selfMemberId = 'agent';
+  const unreadableGroupMessage = { convType: 'group', selfMemberId, contentUnavailable: true };
+  assert.equal(describeRunTrigger({
+    ...unreadableGroupMessage,
+    message: { sender_id: 'peer' },
+  }).mayHaveRun, true);
+  assert.equal(describeRunTrigger({
+    ...unreadableGroupMessage,
+    message: { sender_id: selfMemberId },
+  }).mayHaveRun, false);
+});
