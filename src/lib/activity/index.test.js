@@ -411,3 +411,33 @@ test('each run uses the transport selected at registration', async (t) => {
   assert.equal(sent.length, frames);
   assert.deepEqual(requests, ['events', 'backend']);
 });
+
+test('closed run files with unsent events expire after 24 hours', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'om-run-expiry-'));
+  const now = Date.UTC(2026, 0, 2, 12);
+  const activity = createActivity({ config: {}, env: {}, runsDir: dir, zylosDir: dir, now: () => now });
+  t.after(() => {
+    activity.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  activity.start();
+  const day = 24 * 60 * 60 * 1000;
+  const expired = 'r_00000001';
+  const recent = 'r_00000002';
+  for (const [runId, endedAt] of [[expired, now - day - 1], [recent, now - day + 1]]) {
+    activity.store.writeRun({
+      run_id: runId,
+      org_id: 'org',
+      conversation_id: 'c',
+      reporting_mode: 'events',
+      state: 'closed',
+      created_at: endedAt - 1000,
+      ended_at: endedAt,
+      backend_run_id: runId,
+      outbox: [{ run_seq: 1, event: { type: 'RUN_FINISHED', runId, threadId: 'c' } }],
+    });
+  }
+  await activity.tasks.tickNow(ACTIVITY_TASKS.cleanup);
+  assert.equal(fs.existsSync(activity.store.runPath(expired)), false);
+  assert.equal(activity.store.readRun(recent)?.outbox.length, 1);
+});
