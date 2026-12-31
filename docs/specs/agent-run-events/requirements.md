@@ -46,7 +46,7 @@ Spec ID：`SPEC-agent-run-events`
 ## 4. 非目标
 
 - 逐字输出、工具参数和结果、子 Agent、按运行停止。
-- 原始工具名：`toolCallName` 用今天已经离开本机的分类名（`classify.js` 的 category），不新增发出原始工具名（见 design 3.4）。
+- 原始工具名：`toolCallName` 用今天已经离开本机的分类名（`classify.js` 的 category），不新增发出原始工具名（见 design 4.1）。
 - Codex 的 yielded exec（`resumes_cell`）步骤配对：今天两种模式都有的缺口，另开问题处理；本规格里靠 AC-8 在收尾时补结束。
 - 移除 `agent_activity`：平台和插件都升级完以后另定。
 
