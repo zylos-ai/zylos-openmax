@@ -13,7 +13,7 @@ Spec ID：`SPEC-agent-run-events` · 基线 `6210c45`（v2.47.0）。行号是�
 
 ## 2. 取 `run_id`（AC-2、AC-3、AC-5）
 
-- 位置：`comm-bridge.js:1612-1621` 登记本地运行之后。`events` 模式下，`registerRun` 返回的本地运行上起一个**异步**的取号任务，不 `await`（这里可能在单聊顺序锁里，`/sync` 补拉也是逐条 `await` 的，见 facts）：
+- 位置：`comm-bridge.js:1612-1621` 登记本地运行之后。`events` 模式下，`registerRun` 返回的本地运行上起一个**异步**的取号任务，不 `await`（这里可能在单聊顺序锁里，`/sync` 补拉也是逐条 `await` 的）：
   - 请求体：`trigger_message_id` 用 `msg.id`（消息本身的，不是卡片回执的 `cardMessageId`）；`conversation_id` 用平台建运行的会话——这条消息同时开了话题（「发成话题」的根消息，`startedTopicOf(msg)` 非空，`interaction-receipt.js:83-96`：帧上的 `topic_conversation_id`，`/sync` 补到的取 `posted_as_topic` + `topic.subconversation_id`）⇒ 用**话题 id**（平台把这种运行挂在话题上，带父会话 id 查不到）；否则用 `msg.conversation_id`。不用改投后的 `replyConvId`。
   - 取到的运行所在的会话记成 `backend_run_conversation_id`（查号用的会话，或续段请求里的会话）。平台按回复所在的会话核对 `metadata.run_id`，所以回复只在回复会话等于它时才带（第 5 节）；发成话题的根消息，回复目标本来就是这个话题（`resolveReplyTarget`），两者一致。
   - 200 ⇒ 本地运行上记 `backend_run_id`（写进运行文件，`run-store.js` 只序列化不带 `_` 的键）。
@@ -48,7 +48,8 @@ Spec ID：`SPEC-agent-run-events` · 基线 `6210c45`（v2.47.0）。行号是�
 | 步骤结束 | `TOOL_CALL_END` `{toolCallId}`；没有对应开始的不发 |
 | 收尾 done（含 `no_reply`） | `RUN_FINISHED` `{threadId, runId}` |
 | 收尾 failed（`interrupted`、`runtime_restarted`） | `RUN_ERROR` `{message: 简短英文说明, code: end_reason}` |
-| 插件重启时的遗留运行（`closeLeftoverRun`） | 同上，按它的本地结果 |
+| 插件重启时还在 `created` 的运行（重启前没确认投递到 C4，结果不明） | 只查号：查到报 `RUN_ERROR` `{code: "delivery_failed"}`；404 不建续段 |
+| 插件重启时的其余遗留运行（`closeLeftoverRun`） | 同上，按它的本地结果 |
 | 超过 24 小时的遗留运行（今天本地关、不发帧，`index.js:553-567`） | 发收尾；平台多半已失联收尾，回 `run_closed`，按被拒处理 |
 
 - `toolCallId` 用本地步骤 id（`e<n>`，持久化在运行文件里，插件重启后还在），不用提供方的 call id（有的行里没有）。
@@ -75,7 +76,7 @@ Spec ID：`SPEC-agent-run-events` · 基线 `6210c45`（v2.47.0）。行号是�
 
 ## 5. 回复（AC-9、AC-10）
 
-- `selectRun`（`act/reply.js:97-124`）今天只选 `active.gate[org] == 'open'` 的运行，而门只由 `agent_activity` 探测打开（`emitter.js:200-204,350-356`）。`events` 模式下，组织模式写进 `active.json` 后，`selectRun` 对 `events` 模式的组织不看门。
+- `selectRun`（`act/reply.js:97-124`）今天只选 `active.gate[org] == 'open'` 的运行，而门只由 `agent_activity` 探测打开（`emitter.js:200-204,350-356`）。`selectRun` 按每个运行登记时定下的 `reporting_mode`（写在运行文件里）判断：`events` 模式的运行不看门，`activity` 模式的运行照旧看门。
 - `planReplyMetadata` 返回里加 `backendRunId`（来自运行文件）；回复要去的会话不等于运行文件里的 `backend_run_conversation_id` 时不加（平台按回复所在会话核对，不符会去掉；插件自己先不加，免得依赖平台兜底）。
 - 加 `metadata.run_id` 的地方：`scripts/send.js` 文本分段 `:154`、媒体 `:224`、附件 `:289`；`reply.js` `attachRunMetadata`（`:247-275`，给 `comm.send` / `[STRUCTURED]`）；`[CARD]` 的 `attachRunToCardRequest`（`:305-318`）——卡片请求接口收不收 `metadata` 先核实，不收就不加，写进 PR。和调用方的 `metadata` 合并，调用方已经给了 `run_id` 的不覆盖。
 - `semanticBodyHash`（`reply.js:283-293`）在加 `run_id` **之前**算，或者把 `metadata.run_id` 和 `agent_run` 一起剔掉，保证重发时 `client_msg_id` 不变。422 退回（`:328-353`）照旧只剔 `agent_run`。
