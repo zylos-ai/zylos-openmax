@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Agents can pin, unpin and list pinned messages in a conversation when asked (same "who may pin" permission as people); with no permission the Agent says who can pin instead of saying the tool is missing (wsb#1081).
 - On supported platforms, agents report progress reliably so it can be recovered after a refresh or disconnect. Other platforms continue to receive existing activity updates.
 
 ## [2.47.0] - 2026-12-29

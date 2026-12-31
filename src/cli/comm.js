@@ -1026,6 +1026,28 @@ const COMMANDS = {
     return withLocalTimes(await get(apiPath(`/conversations/${cid}/messages/${mid}`)));
   },
 
+  // ✅ POST /api/v1/conversations/{id}/pinned-messages   body {message_id}
+  // Permission ("who may pin") is enforced by the backend, same as for humans;
+  // a refusal comes back as the backend's error so the caller can say who can pin.
+  'comm.pin_message': () => {
+    const cid = requireUuid(params, 'conversationId');
+    const mid = requireMessageId(params, 'messageId');
+    return post(apiPath(`/conversations/${cid}/pinned-messages`), { message_id: Number(mid) });
+  },
+
+  // ✅ DELETE /api/v1/conversations/{id}/pinned-messages/{message_id}
+  'comm.unpin_message': () => {
+    const cid = requireUuid(params, 'conversationId');
+    const mid = requireMessageId(params, 'messageId');
+    return del(apiPath(`/conversations/${cid}/pinned-messages/${mid}`));
+  },
+
+  // ✅ GET /api/v1/conversations/{id}/pinned-messages
+  'comm.list_pinned_messages': () => {
+    const cid = requireUuid(params, 'conversationId');
+    return get(apiPath(`/conversations/${cid}/pinned-messages`));
+  },
+
   // ✅ GET /api/v1/conversations/{id}/unread
   'comm.unread': () => {
     const cid = requireUuid(params, 'conversationId');
@@ -1337,6 +1359,9 @@ Messages
   comm.get_message          {conversationId, messageId}
 
 Read receipts
+  comm.pin_message          {conversationId, messageId}              # POST   /conversations/{id}/pinned-messages
+  comm.unpin_message        {conversationId, messageId}              # DELETE /conversations/{id}/pinned-messages/{messageId}
+  comm.list_pinned_messages {conversationId}                         # GET    /conversations/{id}/pinned-messages
   comm.unread               {conversationId}                         # GET  /conversations/{id}/unread
   comm.mark_read            {conversationId, seq}                    # POST /conversations/{id}/read
 
