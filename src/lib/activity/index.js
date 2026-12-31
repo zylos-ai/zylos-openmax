@@ -572,7 +572,7 @@ export function createActivity({
       const live = attribution.getRun(id);
       if (live && live.state !== 'closed') continue;
       const run = live || store.readRun(id);
-      if (!run || run.outbox?.length || run.backend_run_pending || run._resolving) continue;
+      if (!run || run.backend_run_pending || run._resolving) continue;
       const end = run.ended_at || run.created_at || 0;
       if (t - end >= RUN_FILE_RETENTION_MS) {
         store.removeRun(id);
