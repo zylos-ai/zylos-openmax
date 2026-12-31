@@ -14,7 +14,8 @@ Spec ID：`SPEC-agent-run-events` · 基线 `6210c45`（v2.47.0）。行号是�
 ## 2. 取 `run_id`（AC-2、AC-3、AC-5）
 
 - 位置：`comm-bridge.js:1612-1621` 登记本地运行之后。`events` 模式下，`registerRun` 返回的本地运行上起一个**异步**的取号任务，不 `await`（这里可能在单聊顺序锁里，`/sync` 补拉也是逐条 `await` 的，见 facts）：
-  - 请求体用 `msg.conversation_id` 和 `msg.id`——**消息本身**的，不是改投后的 `replyConvId`，也不是卡片回执的 `cardMessageId`：平台按「消息发在哪个会话、哪条消息」建运行。
+  - 请求体：`trigger_message_id` 用 `msg.id`（消息本身的，不是卡片回执的 `cardMessageId`）；`conversation_id` 用平台建运行的会话——这条消息同时开了话题（「发成话题」的根消息，`startedTopicOf(msg)` 非空，`interaction-receipt.js:83-96`：帧上的 `topic_conversation_id`，`/sync` 补到的取 `posted_as_topic` + `topic.subconversation_id`）⇒ 用**话题 id**（平台把这种运行挂在话题上，带父会话 id 查不到）；否则用 `msg.conversation_id`。不用改投后的 `replyConvId`。
+  - 取到的运行所在的会话记成 `backend_run_conversation_id`（查号用的会话，或续段请求里的会话）。平台按回复所在的会话核对 `metadata.run_id`，所以回复只在回复会话等于它时才带（第 5 节）；发成话题的根消息，回复目标本来就是这个话题（`resolveReplyTarget`），两者一致。
   - 200 ⇒ 本地运行上记 `backend_run_id`（写进运行文件，`run-store.js` 只序列化不带 `_` 的键）。
   - 404 ⇒ 用续段接口新建（请求体的会话用本地运行的 `conversationId`，也就是回复要去的会话），记 `backend_run_id`。
   - 续段请求的 `client_run_key`：本地运行上第一次申请续段时用 `crypto.randomUUID()` 生成，存进运行文件（键 `client_run_key`），**先落盘再发请求**；同一个本地运行之后的重试（包括插件重启后续做）都用这个值。平台按（组织、Agent、键）判重，所以回包丢了（超时、5xx、断连）重试不会多建运行。
@@ -23,10 +24,11 @@ Spec ID：`SPEC-agent-run-events` · 基线 `6210c45`（v2.47.0）。行号是�
   - 回复不等取号：取到号之前发出的回复不带 `metadata.run_id`（第 5 节）。
 - 取号完成前产生的事件照常进待发队列（第 4 节），只是不发；取到后开始发。
 - **本地 id 不换**：标记 `[OM-RUN r_xxxxxxxx]`、`MARKER_RE`、`RUN_ID_RE`、`RUN_FILE_RE` 都按 `r_` 格式写死（`marker.js:31-54`、`constants.js:49`、`run-store.js:25`），换成 UUID 要改一串地方；平台的 id 只作为运行上的一个字段。
+- **登记条件**（`events` 模式）：今天 `shouldRegisterRun`（单聊，或 `decision.mentioned`）为假、但「平台可能建了运行」（下面的判断函数）为真的消息，也登记本地运行。典型是 smart 模式下只被话题点名（`addressed_member_ids` 含自己）、没有显式 @ 的消息：`decideGroupAccess` 只在 `mention` 模式把点名算进 `mentioned`（`group-access.js:72`），smart 模式照常转给 C4 但不登记运行（`comm-bridge.js:1612-1625` 的 `noteUnregisteredInput`），平台那次运行就没人查也没人收尾，最后出现假的失联。登记后它和别的运行一样走完，Agent 不回复就以 `no_reply` 发 `RUN_FINISHED`。`activity` 模式不变。
 - **不处理的消息**（AC-5）：今天这些路径不登记运行（`comm-bridge.js:1223-1245` 策略丢弃、`:1255-1270` 欠费、`:1386-1400` 没有会话组、读不了、`:1481,1610` 改投、`:1655` C4 失败）。`events` 模式下，这些路径对**平台可能建了运行的消息**取一次 `run_id`，取到就上报一个收尾（C4 失败 `RUN_ERROR` `delivery_failed`，其余 `RUN_FINISHED`），`run_seq = 1`，走同一个上报器（取号和上报都是第 2 节、第 4 节的持久化、退避通道）。取不到（404）就什么都不做。
-  - 「平台可能建了运行」按平台建运行的规则判，**不看插件自己的放行结果**：新加一个判断函数（一处），从消息本身算——单聊且发送者不是自己；群里结构化 @ 了自己（`self-mention.js`，含 @all_agents 展开）；或 `addressed_member_ids` 含自己。不能用 `shouldRegisterRun`：它看的是 `decision.mentioned`，被丢弃的决定里没有这个字段（`group-access.js:58-90`）。拿不准时宁可查一次，404 没有代价。
+  - 「平台可能建了运行」按平台建运行的规则判，**不看插件自己的放行结果**：新加一个判断函数（一处），从消息本身算——单聊且发送者不是自己；群里结构化 @ 了自己（`self-mention.js`，含 @all_agents 展开）；或 `addressed_member_ids` 含自己。同时返回查号用的会话（发成话题的根消息用话题 id，见上）。登记条件和不处理的路径共用这一个函数。不能用 `shouldRegisterRun`：它看的是 `decision.mentioned`，被丢弃的决定里没有这个字段（`group-access.js:58-90`）。拿不准时宁可查一次，404 没有代价。
   - 覆盖 `decideGroupAccess` 的每种丢弃（群不在 allowlist、群 disabled、发送者不在 `allowFrom`、`mention` 模式没点名，`group-access.js:50-90`），以及转投消息（`comm-bridge.js:1481,1610`）。
-  - 平台给「发成话题」的根消息建不建运行，以平台规格的定稿为准（平台侧在改），判断函数跟着它，不另写一套。去重 / seq 跳过的重复投递不处理。
+  - 「发成话题」的根消息平台照建，运行挂在话题上（单聊里发成话题、群里 @ 自己并发成话题都算），判断函数按上面的规则判、查号用话题 id。去重 / seq 跳过的重复投递不处理。
 
 ## 3. 续段（AC-4）
 
@@ -74,7 +76,7 @@ Spec ID：`SPEC-agent-run-events` · 基线 `6210c45`（v2.47.0）。行号是�
 ## 5. 回复（AC-9、AC-10）
 
 - `selectRun`（`act/reply.js:97-124`）今天只选 `active.gate[org] == 'open'` 的运行，而门只由 `agent_activity` 探测打开（`emitter.js:200-204,350-356`）。`events` 模式下，组织模式写进 `active.json` 后，`selectRun` 对 `events` 模式的组织不看门。
-- `planReplyMetadata` 返回里加 `backendRunId`（来自运行文件）。
+- `planReplyMetadata` 返回里加 `backendRunId`（来自运行文件）；回复要去的会话不等于运行文件里的 `backend_run_conversation_id` 时不加（平台按回复所在会话核对，不符会去掉；插件自己先不加，免得依赖平台兜底）。
 - 加 `metadata.run_id` 的地方：`scripts/send.js` 文本分段 `:154`、媒体 `:224`、附件 `:289`；`reply.js` `attachRunMetadata`（`:247-275`，给 `comm.send` / `[STRUCTURED]`）；`[CARD]` 的 `attachRunToCardRequest`（`:305-318`）——卡片请求接口收不收 `metadata` 先核实，不收就不加，写进 PR。和调用方的 `metadata` 合并，调用方已经给了 `run_id` 的不覆盖。
 - `semanticBodyHash`（`reply.js:283-293`）在加 `run_id` **之前**算，或者把 `metadata.run_id` 和 `agent_run` 一起剔掉，保证重发时 `client_msg_id` 不变。422 退回（`:328-353`）照旧只剔 `agent_run`。
 - 多段回复：每一段都带同一个 `run_id`。第一段发出后运行可能就收尾了（`send.js:168-170` 第一段后认领变成 delivered），后面的段仍然带 `run_id`；平台不校验，界面按 `run_id` 关联。
@@ -96,11 +98,12 @@ Spec ID：`SPEC-agent-run-events` · 基线 `6210c45`（v2.47.0）。行号是�
 `node --test`，测试放在源码旁边。每条都要在被测逻辑去掉后会失败。
 
 - 模式判定：按持久化的 `capability_expires_at` 算（含插件重启后、声明请求还没回来时补拉到的消息按 `events` 登记）；200 更新、404 清掉、500 后重试且不动过期时间、到期切 `activity`；续期；续段 409 后清掉并重新声明、成功后用同一个键重试；模式切换时已开始的运行不受影响（AC-1、AC-3）。
-- 取号：用消息本身的会话和 id（含改投和卡片回执两种情况）、404 走续段、续段带 `client_run_key` 且重试（含超时后、插件重启后）用同一个键；取号持久化，失败按退避一直重试、插件重启后接着取，只在第 2 节列的情况放弃；不阻塞投递（AC-2、AC-3）。
+- 取号：用消息本身的 id 和平台建运行的会话（含改投、卡片回执、发成话题的根消息——帧上的 `topic_conversation_id` 和 `/sync` 补到的 `posted_as_topic` 两种形状都用话题 id）、404 走续段、续段带 `client_run_key` 且重试（含超时后、插件重启后）用同一个键；取号持久化，失败按退避一直重试、插件重启后接着取，只在第 2 节列的情况放弃；不阻塞投递（AC-2、AC-3）。
 - 续段：保留期内丢弃不申请；放行时申请（AC-4）。
+- 登记条件：`events` 模式下 smart 模式只被点名（`addressed_member_ids`）没有 @ 的消息登记运行并走完；`activity` 模式不变。
 - 不处理的消息：每条路径上报对应收尾，含 `decideGroupAccess` 的每种丢弃和转投；「平台可能建了运行」的判断覆盖单聊、@ 自己、@all_agents、`addressed_member_ids`，群里没 @ 也没点名的不查；重复投递不动（AC-5）。
 - 上报器：映射表每一行（`RUN_STARTED` 在第一次离开 `queued` 时发，`queued` 不发）；连续编号持久化；部分确认、暂缓重发、被拒清空、`run_closed` 后停发；插件重启后续传；429 读 `Retry-After`；整批 404 后清空这个组织的 `outbox`、不再重发并重新声明能力；收尾前补 `TOOL_CALL_END`（AC-6～AC-8）。用假客户端模拟平台的五条判定。
-- 回复：各发送路径带 `metadata.run_id`、哈希不变、多段都带、`events` 模式下不看门（AC-9、AC-10）。
+- 回复：各发送路径带 `metadata.run_id`、回复会话和运行会话不同时不带、哈希不变、多段都带、`events` 模式下不看门（AC-9、AC-10）。
 - 互斥：`events` 模式不发 `agent_activity`，`activity` 模式不调运行接口（AC-11）。
 - 帧：`agent_event` 不警告（AC-12）。
 - 真实平台上的验收要等平台接口上测试环境，由维护方在测试环境做，不用任何线上实例。
