@@ -255,8 +255,10 @@ export function createRunReporter({ api, runs, persist, now, warn, onUnsupported
   }
 
   function release(run, { terminal = false } = {}) {
+    // Attribution enters thinking before deciding whether to hold the continuation.
+    if (!terminal && (run._holdUntil === undefined || run._holdUntil > now())) return;
     if (!run.continues || run._released || run.backend_run_pending || run.backend_run_id || run.backend_run_failed || run.backend_run_stopped
-      || (!terminal && (run._holdUntil ?? 0) > now()) || !run.outbox?.length) return;
+      || !run.outbox?.length) return;
     run._released = true;
     prepareResolution(run);
   }
@@ -300,7 +302,10 @@ export function createRunReporter({ api, runs, persist, now, warn, onUnsupported
     untrack() {},
     touch() {},
     hold(run, until) { run._holdUntil = until; },
-    emitNow: release,
+    emitNow(run) {
+      run._holdUntil = 0;
+      release(run);
+    },
     unsent(run) { release(run); return !run._released && !run.backend_run_id; },
     discard: stopRun,
     tick() {

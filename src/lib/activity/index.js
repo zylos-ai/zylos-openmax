@@ -586,7 +586,7 @@ export function createActivity({
     for (const id of store.listRunIds()) {
       const run = store.readRun(id);
       if (!run || run.run_id !== id) continue;
-      if (run.reporting_mode === 'events' && run.continues && !run.client_run_key) {
+      if (run.reporting_mode === 'events' && run.continues && !run.client_run_key && run.state !== 'closed') {
         reporter?.discard(run);
         run.state = 'closed';
         run.ended_at = t;

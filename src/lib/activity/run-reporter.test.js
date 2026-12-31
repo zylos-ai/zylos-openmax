@@ -86,8 +86,8 @@ test('persists a continuation key before submission and reuses it after timeouts
   });
   const run = add({ continues: 'parent' });
   reporter.open(orgId);
-  reporter.hold(run, 30);
   reporter.setState(run, 'thinking');
+  reporter.hold(run, 30);
   await advance(29);
   reporter.tick();
   assert.equal(requests.length, 0);
@@ -186,8 +186,8 @@ test('a discarded continuation never asks the backend to create a run', async (t
   });
   const run = add({ continues: 'parent' });
   reporter.open(orgId);
-  reporter.hold(run, 1000);
   reporter.setState(run, 'thinking');
+  reporter.hold(run, 1000);
   assert.equal(reporter.unsent(run), true);
   reporter.discard(run);
   reporter.tick();
@@ -316,7 +316,10 @@ test('simultaneous capability failures share one declaration and resume both con
   await advance(1);
   reporter.open(orgId);
   const runs = [add({ continues: 'first' }), add({ continues: 'second' })];
-  for (const run of runs) reporter.setState(run, 'thinking');
+  for (const run of runs) {
+    reporter.setState(run, 'thinking');
+    reporter.emitNow(run);
+  }
   await advance(1);
   assert.equal(declarations, 2);
   assert.equal(calls.size, 2);
