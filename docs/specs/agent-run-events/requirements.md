@@ -1,6 +1,6 @@
 # 运行事件上报（agent run events）
 
-状态：定稿
+状态：定稿（能力声明方式待确认）
 Spec ID：`SPEC-agent-run-events`
 
 ## 1. 背景与目标

@@ -49,7 +49,8 @@ Spec ID：`SPEC-agent-run-events` · 基线 `6210c45`（v2.47.0）。行号是�
 | 收尾 done（含 `no_reply`） | `RUN_FINISHED` `{threadId, runId}` |
 | 收尾 failed（`interrupted`、`runtime_restarted`） | `RUN_ERROR` `{message: 简短英文说明, code: end_reason}` |
 | 插件重启时还在 `created` 的运行（重启前没确认投递到 C4，结果不明） | 只查号：查到报 `RUN_ERROR` `{code: "delivery_failed"}`；404 不建续段 |
-| 插件重启时的其余遗留运行（`closeLeftoverRun`） | 同上，按它的本地结果 |
+| 插件重启时还没申请平台运行的续段（没有 `client_run_key`） | 丢弃，不申请、不发事件 |
+| 插件重启时的其余遗留运行（`closeLeftoverRun`） | 本地按 done 收尾，发 `RUN_FINISHED` |
 | 超过 24 小时的遗留运行（今天本地关、不发帧，`index.js:553-567`） | 发收尾；平台多半已失联收尾，回 `run_closed`，按被拒处理 |
 
 - `toolCallId` 用本地步骤 id（`e<n>`，持久化在运行文件里，插件重启后还在），不用提供方的 call id（有的行里没有）。
