@@ -63,7 +63,7 @@ Real-time event push (`message.created`, etc.) goes over WebSocket, handled by `
 
 `participantIds` must be a UUID array. DM uses a single `participantId` (no `title`); group uses multiple + `title`.
 
-**Ids in a request path are checked before any request.** `conversationId` (every conversation-scoped command: `get_conversation`, `update_group`, `set_topic_title`, the member commands, `leave`, `send`, `send_card`, `ask_card`, `ask`, `get_messages`, `get_message`, `unread`, `mark_read`) and `memberId` in `member_remove` must be UUIDs; `messageId` in `get_message` is a string of digits. Anything else (`"../members"`, `"a/b?c=1"`, `"<uuid>/members"`) is refused with an error and nothing is sent.
+**Ids in a request path are checked before any request.** `conversationId` (every conversation-scoped command: `get_conversation`, `update_group`, `set_topic_title`, the member commands, `leave`, `send`, `send_card`, `ask_card`, `ask`, `get_messages`, `get_message`, `pin_message`, `unpin_message`, `list_pinned_messages`, `unread`, `mark_read`) and `memberId` in `member_remove` must be UUIDs; `messageId` in `get_message` / `pin_message` / `unpin_message` is a string of digits. Anything else (`"../members"`, `"a/b?c=1"`, `"<uuid>/members"`) is refused with an error and nothing is sent.
 
 ### Conversation members
 
@@ -88,6 +88,9 @@ Manage group membership **after** creation. cws-core derives the caller from the
 | ⚠️ deprecated | `comm.send` | Send a message (deprecated: warns; will be removed in a later release) — use `c4-send` with text or `[STRUCTURED]{…}` | `{conversationId, content, type?, attachments?, replyTo?, clientMsgId?, mentions?, metadata?, fallback_text?, noRun?, sourceMessageId?}` | `POST /api/v1/conversations/{id}/messages` |
 | ✅ | `comm.get_messages` | Pull the historical message list (seq-based range) | `{conversationId, afterSeq?, beforeSeq?, limit?}` | `GET /api/v1/conversations/{id}/messages` |
 | ✅ | `comm.get_message` | Get details of a single message (expands content) | `{conversationId, messageId}` | `GET /api/v1/conversations/{id}/messages/{message_id}` |
+| ✅ | `comm.pin_message` | Pin a message in a conversation (same "who may pin" rule as a person) | `{conversationId, messageId}` | `POST /api/v1/conversations/{id}/pinned-messages` |
+| ✅ | `comm.unpin_message` | Unpin a message | `{conversationId, messageId}` | `DELETE /api/v1/conversations/{id}/pinned-messages/{message_id}` |
+| ✅ | `comm.list_pinned_messages` | List the messages currently pinned | `{conversationId}` | `GET /api/v1/conversations/{id}/pinned-messages` |
 
 **Message times.** Both read verbs return each message's `timestamp` / `created_at` / `edited_at` / `deleted_at` exactly as cws-core sends them — UTC ISO strings — and add a `<field>_local` copy in the agent's configured timezone with the offset (`created_at_local: "2026-07-16 11:36:00 (+08:00)"`). Use the `_local` value whenever a time goes in front of a person; use the raw value for ordering, comparison, or passing it to another call.
 
@@ -1234,3 +1237,7 @@ node src/cli/comm.js comm.dm_revoke '{"memberId":"019ea63f-b7ff-..."}'
 # Switch policy
 node src/cli/comm.js comm.dm_policy '{"policy":"allowlist"}'
 ```
+
+## Pinning messages
+
+When asked to pin / unpin / list pinned messages, use `comm.pin_message` / `comm.unpin_message` / `comm.list_pinned_messages` (never say the tool is missing). `messageId` is the target message id (digits; in a reply it is the quoted/`source-message-id` message). Who may pin is enforced by the backend like for a person (today usually the group owner only). On success, reply in the conversation which message you pinned/unpinned (quote a short snippet); on a permission error say you have no pin permission in this conversation and who can pin (the group owner / whoever the group's pin setting allows), do not retry. For "what is pinned", list and summarise each pinned message (`comm.get_message` expands one).

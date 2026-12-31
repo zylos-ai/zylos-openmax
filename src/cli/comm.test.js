@@ -260,6 +260,9 @@ const PATH_ID_COMMANDS = [
   ['comm.get_messages', {}],
   ['comm.get_message', { messageId: '1790221024242' }],
   ['comm.unread', {}],
+  ['comm.pin_message', { messageId: '1790221024242' }],
+  ['comm.unpin_message', { messageId: '1790221024242' }],
+  ['comm.list_pinned_messages', {}],
   ['comm.mark_read', { seq: 1 }],
   ['comm.send', { content: 'hi' }],
   ['comm.send_card', { title: 't', summary: 's', text: 'b', options: ['Yes'] }],
@@ -940,4 +943,21 @@ test('🔴 a server that refuses agent_run (422) still gets the card: resent onc
     assert.equal(store.claimExists('r_000000c1'), false);
     assert.equal(store.formCardExists('r_000000c1'), true);
   });
+});
+
+test('pin / unpin / list pinned messages hit the pinned-messages endpoints', async () => {
+  const pin = await captureRequest('comm.pin_message', { conversationId: CV, messageId: '1790221024242' });
+  assert.equal(pin.method, 'POST');
+  assert.equal(pin.url, `/api/v1/conversations/${CV}/pinned-messages`);
+  assert.deepEqual(pin.body, { message_id: 1790221024242 });
+  const unpin = await captureRequest('comm.unpin_message', { conversationId: CV, messageId: 1790221024242 });
+  assert.equal(unpin.method, 'DELETE');
+  assert.equal(unpin.url, `/api/v1/conversations/${CV}/pinned-messages/1790221024242`);
+  const list = await captureRequest('comm.list_pinned_messages', { conversationId: CV });
+  assert.equal(list.method, 'GET');
+  assert.equal(list.url, `/api/v1/conversations/${CV}/pinned-messages`);
+  for (const c of ['comm.pin_message', 'comm.unpin_message']) {
+    assert.match((await captureFailure(c, { conversationId: CV })).error, /messageId required/);
+    assert.match((await captureFailure(c, { conversationId: CV, messageId: '../x' })).error, /messageId must be a message id/);
+  }
 });
