@@ -226,3 +226,66 @@ test('timers: disabled registers nothing on the registry', () => {
   a.registerRun({ orgId: 'o', conversationId: 'c', endpoint: 'c' });
   assert.deepEqual(tasks.list(), []);
 });
+
+test('restores unexpired capability before reconnect declaration and keeps per-run transport on 404', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'om-run-capability-'));
+  const now = 1000;
+  fs.writeFileSync(path.join(dir, 'active.json'), JSON.stringify({ capability_expires_at: { org: now + 1000 } }));
+  let rejectDeclaration;
+  const activity = createActivity({
+    config: {}, env: {}, runsDir: dir, zylosDir: dir, now: () => now,
+    runApi: {
+      declare: () => new Promise((_, reject) => { rejectDeclaration = reject; }),
+    },
+  });
+  t.after(() => { activity.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  activity.onWsOpen('org');
+  const params = { orgId: 'org', conversationId: 'conversation', endpoint: 'conversation' };
+  const { runId } = activity.registerRun(params);
+  assert.equal(activity.store.readRun(runId).reporting_mode, 'events');
+  rejectDeclaration(Object.assign(new Error('unsupported'), { status: 404 }));
+  await Promise.resolve();
+  assert.equal(activity.store.readActive().capability_expires_at.org, undefined);
+  const next = activity.registerRun(params);
+  assert.equal(activity.store.readRun(next.runId).reporting_mode, undefined);
+  assert.equal(activity.store.readRun(runId).reporting_mode, 'events');
+});
+
+test('an addressed smart-mode message registers in events mode and can finish without a reply', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'om-addressed-run-'));
+  const lookups = [];
+  const reports = [];
+  const activity = createActivity({
+    config: {}, env: {}, runsDir: dir, zylosDir: dir, now: Date.now,
+    runApi: {
+      declare: async () => {},
+      resolve: async (orgId, trigger) => { lookups.push({ orgId, trigger }); return 'backend'; },
+      report: async (_org, events) => { reports.push(...events); return { acked: { backend: 1 } }; },
+    },
+  });
+  t.after(() => { activity.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const candidate = { orgId: 'org', convType: 'group', decision: { mode: 'smart', mentioned: false }, mayHaveRun: true };
+  assert.equal(activity.shouldRegister(candidate), false);
+  activity.onWsOpen('org');
+  await Promise.resolve();
+  assert.equal(activity.shouldRegister(candidate), true);
+  assert.equal(activity.shouldRegister({ ...candidate, mayHaveRun: false }), false);
+  const trigger = { conversation_id: 'topic', trigger_message_id: '42' };
+  const { runId } = activity.registerRun({
+    orgId: 'org', conversationId: 'topic', endpoint: 'topic', sourceMessageId: '42', trigger,
+  });
+  assert.equal(activity.store.readRun(runId).backend_run_id, undefined);
+  assert.equal(lookups.length, 0);
+  activity.confirmRun(runId, {});
+  activity.emitter.finish(activity.attribution.getRun(runId), 'done', 'no_reply');
+  t.mock.timers.tick(1);
+  await Promise.resolve();
+  await Promise.resolve();
+  t.mock.timers.tick(300);
+  await Promise.resolve();
+  assert.deepEqual(lookups, [{ orgId: 'org', trigger }]);
+  assert.deepEqual(reports, [{
+    run_id: 'backend', run_seq: 1, event: { type: 'RUN_FINISHED', runId: 'backend', threadId: 'topic' },
+  }]);
+});
