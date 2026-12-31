@@ -15,7 +15,7 @@ export function createRunApi({ postForOrg, putForOrg, apiPath }) {
         quietStatuses: [404],
       });
       if (typeof result?.run_id !== 'string' || !result.run_id) {
-        throw Object.assign(new Error('Run response is missing run_id'), { status: 422 });
+        throw Object.assign(new Error('Run response is missing run_id'), { code: 'INVALID_RUN_RESPONSE' });
       }
       return result.run_id;
     },

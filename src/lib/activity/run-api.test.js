@@ -46,3 +46,9 @@ test('preserves errors for the persisted retry queue to handle', async () => {
   await assert.rejects(api.resolve('org', trigger), { status: 429 });
   assert.equal(requests.length, 1);
 });
+
+test('a successful response without a run ID has a protocol error code', async () => {
+  const { api } = fixture({});
+  await assert.rejects(api.resolve('org', trigger), (error) =>
+    error.code === 'INVALID_RUN_RESPONSE' && error.status === undefined);
+});

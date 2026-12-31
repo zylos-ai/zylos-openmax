@@ -1,11 +1,11 @@
 import { startedTopicOf } from '../interaction-receipt.js';
 import { isSelfAddressed, isSelfMentioned } from '../self-mention.js';
 
-export function describeRunTrigger({ message, conversationId, messageId, convType, selfMemberId, mentionIds }) {
+export function describeRunTrigger({ message, conversationId, messageId, convType, selfMemberId, mentionIds, contentUnavailable = false }) {
   const sender = message.sender_id ?? message.message?.sender_id;
   const addressedIds = message.addressed_member_ids ?? message.message?.addressed_member_ids;
   const mayHaveRun = Boolean(selfMemberId) && sender !== selfMemberId && (
-    convType === 'dm'
+    contentUnavailable || convType === 'dm'
     || isSelfAddressed({ addressedIds, selfMemberId })
     || isSelfMentioned({ mentionIds, selfMemberId })
   );

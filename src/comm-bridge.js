@@ -997,8 +997,8 @@ function makeOrgMessageHandler(orgConfig, sessionRef, inboxLedger, wsRef, receip
         orgId: orgConfig.org_id,
         ...describeRunTrigger({
           message: notification, conversationId: notifConv, messageId: notifId,
-          convType: convTypeOf(null, notifConv), selfMemberId: orgConfig.self?.member_id,
-          mentionIds: extractMentions(notification),
+          // Without content, a group notification cannot rule out a mention.
+          selfMemberId: orgConfig.self?.member_id, contentUnavailable: true,
         }),
       });
 

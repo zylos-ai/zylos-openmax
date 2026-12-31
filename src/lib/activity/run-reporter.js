@@ -64,33 +64,43 @@ export function createRunReporter({ api, runs, persist, now, warn, onUnsupported
   }
 
   function applyResponse(batches, response) {
+    let progressed = false;
     for (const { run } of batches) {
       const id = run.backend_run_id;
-      const rejected = (response?.rejected ?? []).filter((entry) => entry.run_id === id);
+      const rejected = (Array.isArray(response?.rejected) ? response.rejected : []).filter((entry) => entry.run_id === id);
       for (const entry of rejected) warn(`[run-events] event ${entry.run_seq} rejected: ${entry.reason}`);
       if (rejected.some((entry) => TERMINAL_REJECTIONS.has(entry.reason))) {
         stopRun(run);
+        progressed = true;
         continue;
       }
       const ack = response?.acked?.[id];
       if (Number.isSafeInteger(ack)) run.acked = Math.max(run.acked ?? 0, ack);
       const rejectedSeq = new Set(rejected.map((entry) => entry.run_seq));
+      const previousSize = run.outbox.length;
       run.outbox = run.outbox.filter((entry) => entry.run_seq > (run.acked ?? 0) && !rejectedSeq.has(entry.run_seq));
+      progressed ||= run.outbox.length < previousSize;
       persist(run);
     }
+    return progressed;
   }
 
   async function report(orgId, batches, split = true) {
     try {
-      applyResponse(batches, await api.report(orgId, batches.flatMap(({ events }) => events)));
+      return applyResponse(batches, await api.report(orgId, batches.flatMap(({ events }) => events)));
     } catch (error) {
       if (error.status !== 400 && error.status !== 422) throw error;
       warn(`[run-events] batch rejected with HTTP ${error.status}`);
       if (!split) {
         stopRun(batches[0].run);
-        return;
+        return true;
       }
-      for (const batch of batches) await report(orgId, [batch], false);
+      let progressed = false;
+      for (const batch of batches) {
+        const result = await report(orgId, [batch], false);
+        progressed ||= result;
+      }
+      return progressed;
     }
   }
 
@@ -103,8 +113,12 @@ export function createRunReporter({ api, runs, persist, now, warn, onUnsupported
       if (batches.some(({ run }) => persist(run) === false)) {
         throw new Error('Could not persist run before reporting');
       }
-      await report(orgId, batches);
-      org.retry = 1000;
+      if (await report(orgId, batches)) {
+        org.retry = 1000;
+      } else {
+        wait = org.retry;
+        org.retry = Math.min(org.retry * 2, MAX_RETRY);
+      }
     } catch (error) {
       if (error.status === 404) {
         stopOrg(orgId);
@@ -199,6 +213,9 @@ export function createRunReporter({ api, runs, persist, now, warn, onUnsupported
       schedule(orgId);
     } catch (error) {
       if (!run.backend_run_pending || run._dropped) return;
+      if (error.code === 'INVALID_RUN_RESPONSE') {
+        warn('[run-events] successful run response is missing run_id');
+      }
       if (error.status === 404 && isLookup) {
         if (run._allowBackendCreation === false || run.backend_lookup_only) failResolution(run);
         else if (run._allowBackendCreation === true || run.state !== 'created') prepareResolution(run);
@@ -237,9 +254,9 @@ export function createRunReporter({ api, runs, persist, now, warn, onUnsupported
     return event;
   }
 
-  function release(run) {
+  function release(run, { terminal = false } = {}) {
     if (!run.continues || run._released || run.backend_run_pending || run.backend_run_id || run.backend_run_failed || run.backend_run_stopped
-      || (run._holdUntil ?? 0) > now() || !run.outbox?.length) return;
+      || (!terminal && (run._holdUntil ?? 0) > now()) || !run.outbox?.length) return;
     run._released = true;
     prepareResolution(run);
   }
@@ -318,7 +335,7 @@ export function createRunReporter({ api, runs, persist, now, warn, onUnsupported
         : bindEvent(run, { type: 'RUN_FINISHED' }));
       run.backend_run_finished = true;
       persist(run);
-      release(run);
+      release(run, { terminal: true });
       schedule(run.org_id);
     },
   };

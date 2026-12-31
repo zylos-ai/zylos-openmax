@@ -1,3 +1,4 @@
+import { setImmediate as settle } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRunCapability } from './run-capability.js';
@@ -22,7 +23,7 @@ test('declares on connect, retries errors, renews from request time, and cancels
   });
   t.after(() => capability.stop());
   capability.open('org');
-  await Promise.resolve();
+  await settle();
   assert.equal(calls, 1);
   assert.deepEqual(expiries, []);
   t.mock.timers.tick(999);
@@ -31,11 +32,10 @@ test('declares on connect, retries errors, renews from request time, and cancels
   assert.equal(calls, 2);
   t.mock.timers.tick(400);
   answer();
-  await Promise.resolve();
-  await Promise.resolve();
+  await settle();
   assert.deepEqual(expiries, [['org', 1000 + 24 * 60 * 60 * 1000]]);
   t.mock.timers.tick(12 * 60 * 60 * 1000);
-  await Promise.resolve();
+  await settle();
   assert.deepEqual(expiries.at(-1), ['org', 0]);
   assert.deepEqual(disabled, ['org']);
   capability.close('org');

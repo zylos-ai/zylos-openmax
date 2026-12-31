@@ -1,3 +1,4 @@
+import { setImmediate as settle } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRunReporter } from './run-reporter.js';
@@ -35,9 +36,7 @@ function fixture(t, api, initial = []) {
 
   async function advance(ms) {
     t.mock.timers.tick(ms);
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
   }
   return { reporter, add, advance, saved, unsupported };
 }
@@ -224,4 +223,108 @@ test('lookup-only delivery failures close the backend run without creating a con
   assert.deepEqual(reports, [{
     run_id: 'backend', run_seq: 1, event: { type: 'RUN_ERROR', code: 'delivery_failed', message: 'Message delivery failed' },
   }]);
+});
+
+test('a terminal event releases a held continuation immediately', async (t) => {
+  let submitted;
+  const sent = [];
+  const { reporter, add, advance } = fixture(t, {
+    resolve: async (_org, request) => { submitted = request; return 'backend'; },
+    report: async (_org, events) => { sent.push(...events); return { acked: { backend: 1 } }; },
+  });
+  const run = add({ continues: 'parent' });
+  reporter.open(orgId);
+  reporter.hold(run, 60_000);
+  run.state = 'closed';
+  reporter.finish(run, 'done');
+  await advance(1);
+  assert.equal(submitted?.client_run_key, run.client_run_key);
+  assert.match(run.client_run_key, /^[0-9a-f-]{36}$/);
+  await advance(300);
+  assert.deepEqual(sent, [{
+    run_id: 'backend', run_seq: 1,
+    event: { type: 'RUN_FINISHED', runId: 'backend', threadId: 'destination' },
+  }]);
+  assert.equal(run.outbox.length, 0);
+});
+
+test('a response without acknowledgements backs off before resending', async (t) => {
+  let calls = 0;
+  const { reporter, add, advance } = fixture(t, {
+    report: async () => (++calls === 1 ? { acked: {} } : { acked: { backend: 1 } }),
+  });
+  const run = add({ backend_run_id: 'backend' });
+  reporter.open(orgId);
+  reporter.finish(run, 'done');
+  await advance(300);
+  await advance(999);
+  assert.equal(calls, 1);
+  assert.equal(run.outbox.length, 1);
+  await advance(1);
+  assert.equal(calls, 2);
+  assert.equal(run.outbox.length, 0);
+});
+
+test('the reporter splits batches at 200 events and 50 runs', async (t) => {
+  const sizes = [];
+  const { reporter, add, advance } = fixture(t, {
+    report: async (_org, events) => {
+      const acked = Object.fromEntries(events.map(({ run_id, run_seq }) => [run_id, run_seq]));
+      sizes.push([events.length, Object.keys(acked).length]);
+      return { acked };
+    },
+  });
+  const busy = add({ backend_run_id: 'busy' });
+  reporter.setState(busy, 'thinking');
+  for (let id = 0; id < 100; id++) {
+    const step = { kind: 'tool', id: 'e' + id, category: 'search' };
+    reporter.pushEvent(busy, step);
+    reporter.pushEvent(busy, { ...step, ended_at: 1 });
+  }
+  for (let index = 0; index < 50; index++) reporter.finish(add({ backend_run_id: 'small-' + index }), 'done');
+  reporter.open(orgId);
+  for (let index = 0; index < 3; index++) await advance(300);
+  assert.deepEqual(sizes, [[200, 1], [50, 50], [1, 1]]);
+});
+
+test('simultaneous capability failures share one declaration and resume both continuations', async (t) => {
+  const { createRunCapability } = await import('./run-capability.js');
+  let declarations = 0;
+  let acceptDeclaration;
+  const capability = createRunCapability({
+    api: {
+      declare() {
+        declarations++;
+        return new Promise((resolve) => { acceptDeclaration = resolve; });
+      },
+    },
+    onExpiry() {}, onUnsupported() {}, now: () => Date.now(), warn() {},
+  });
+  t.after(() => capability.stop());
+  const calls = new Map();
+  const { reporter, add, advance } = fixture(t, {
+    async resolve(_org, { client_run_key: key }) {
+      const count = (calls.get(key) ?? 0) + 1;
+      calls.set(key, count);
+      if (count === 1) throw httpError(409, { body: { error: { code: 'run_capability_not_declared' } } });
+      return 'backend-' + key;
+    },
+    redeclare: capability.redeclare,
+  });
+  capability.open(orgId);
+  acceptDeclaration();
+  await advance(1);
+  reporter.open(orgId);
+  const runs = [add({ continues: 'first' }), add({ continues: 'second' })];
+  for (const run of runs) reporter.setState(run, 'thinking');
+  await advance(1);
+  assert.equal(declarations, 2);
+  assert.equal(calls.size, 2);
+  acceptDeclaration();
+  await advance(1);
+  await advance(1);
+  for (const run of runs) {
+    assert.equal(calls.get(run.client_run_key), 2);
+    assert.equal(run.backend_run_id, 'backend-' + run.client_run_key);
+  }
 });

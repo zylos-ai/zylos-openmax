@@ -12,7 +12,6 @@ export function createRunCapability({ api, onExpiry, onUnsupported, now, warn })
   }
 
   async function probe(orgId, connection) {
-    const generation = ++connection.generation;
     let delay = RENEW_MS;
     const started = now();
     let expires;
@@ -26,11 +25,11 @@ export function createRunCapability({ api, onExpiry, onUnsupported, now, warn })
         warn(`[run-events] capability declaration failed: ${error.status ?? error.code ?? 'network error'}`);
       }
     }
-    if (connections.get(orgId) !== connection || generation !== connection.generation) return;
+    if (connections.get(orgId) !== connection) return;
     if (expires !== undefined) onExpiry(orgId, expires);
     if (expires === 0) onUnsupported(orgId);
     connection.retry = expires !== undefined ? 1000 : Math.min(delay * 2, MAX_RETRY_MS);
-    connection.timer = setTimeout(() => void probe(orgId, connection), delay);
+    connection.timer = setTimeout(() => void refresh(orgId), delay);
     connection.timer.unref();
     return Boolean(expires);
   }
@@ -38,8 +37,11 @@ export function createRunCapability({ api, onExpiry, onUnsupported, now, warn })
   function refresh(orgId) {
     const connection = connections.get(orgId);
     if (!connection) return;
-    clearTimeout(connection.timer);
-    return probe(orgId, connection);
+    if (!connection.pending) {
+      clearTimeout(connection.timer);
+      connection.pending = probe(orgId, connection).finally(() => { connection.pending = null; });
+    }
+    return connection.pending;
   }
 
   return {
@@ -51,7 +53,7 @@ export function createRunCapability({ api, onExpiry, onUnsupported, now, warn })
     },
     open(orgId) {
       close(orgId);
-      connections.set(orgId, { generation: 0, retry: 1000 });
+      connections.set(orgId, { retry: 1000 });
       refresh(orgId);
     },
     stop() {

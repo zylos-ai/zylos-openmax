@@ -343,3 +343,17 @@ test('unknown kind: the bridge checks the kind BEFORE the inbox seq is recorded 
   assert.match(block, /return \{ contentFetchFailed: true, transient: true \};/);
   assert.match(handler, /const record = await fetchConversationRecord\(\(\) => fetchConversation\(orgConfig\.org_id, notifConv\)\);/);
 });
+
+test('the bridge routes ignored inbound messages to terminal reporting after deduplication', () => {
+  for (const pattern of [
+    /if \(route\.action === 'skip'\) \{\s*finishUnreadable\(\);/,
+    /if \(failure\?\.giveUp\) \{\s*finishUnreadable\(\);/,
+    /if \(!decision\.handle\) \{\s*finishIgnored\(\);/,
+    /if \(await isOrgLLMSuspended\(orgConfig\)\) \{\s*finishIgnored\(\);/,
+    /if \(!sessionEndpoint\) \{\s*finishIgnored\(\);/,
+    /if \(run\) activity\.confirmRun\(run\.runId, result\.stdout\);\s*else finishIgnored\(\);/,
+    /if \(run\) activity\.failDelivery\(run\.runId\);\s*else finishIgnored\('delivery_failed'\);/,
+  ]) assert.match(BRIDGE, pattern);
+  assert.ok(BRIDGE.indexOf('recordSeqOrReleaseId({ inboxLedger, dedupe, notifId, inboxSeq })')
+    < BRIDGE.indexOf('const finishIgnored = (reason)'));
+});
