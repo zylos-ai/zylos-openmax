@@ -243,8 +243,10 @@ function turnAfterTicks(host, between) {
   assert.equal(register(host), true);
   const turn = [userRec(inbound()), sendRec(), turnEnd()];
   const file = appendLog(host, turn);
-  let r = advance(host, S, { budget: Buffer.byteLength(turn.map(line).join('')) });
+  const budget = Buffer.byteLength(turn.map((r) => line(withHostCwd(host, r))).join(''));
+  let r = advance(host, S, { budget });
   assert.equal(r.ended, false, 'turn_end seen, look-back not started within the budget yet');
+  assert.equal(r.reg.scan.turn_ended, true, 'first tick reads through turn_end');
   r = advance(host, S, { budget: 300 });
   assert.equal(r.ended, false);
   between(file);
@@ -644,6 +646,7 @@ const PROBES = JSON.parse(fs.readFileSync(new URL('./testdata/decline-bash-probe
 // The CLI printed a decline but the call is not recognised as the marker: a decline lost (已指定 / used), never a wrong one.
 const MISSED = [
   'node --no-warnings CLI decline weekly faq', // an option before the script
+  'nodejs CLI decline weekly faq', // the launcher is not literally node
   'echo $((1<<2))\nnode CLI decline weekly faq', // `<<2` read as a heredoc, the next line as its body
   'echo foo | xargs node CLI decline weekly faq', 'eval node CLI decline weekly faq', // run through another command
   'node CLI d"ecline" weekly faq', 'node CLI \\\ndecline weekly faq', // `decline` not written as one word
@@ -651,6 +654,12 @@ const MISSED = [
   // No CLI at all: its line echoed.
   'echo \'{"ok":true,"declined":"faq"}\'', 'printf \'%s\\n\' \'{"ok":true,"declined":["weekly","faq"]}\'',
 ];
+try {
+  fs.accessSync('/usr/bin/node', fs.constants.X_OK);
+  MISSED.push('/usr/bin/node CLI decline weekly faq'); // the launcher is an absolute path
+} catch {
+  // The absolute-path probe cannot run the CLI if the host path is not executable.
+}
 
 // The probes really run in bash. Every probe runs under `setpriv --no-new-privs` (spawnProbe), so a setuid
 // binary (sudo, su, pkexec …) exec'd inside the probe's process tree cannot gain privileges. That is
@@ -734,11 +743,14 @@ function probeEnv(dir) {
       : `#!/bin/bash\necho "${c}: blocked in the decline probe test" >&2\nexit 126\n`;
     fs.writeFileSync(path.join(shim, c), body, { mode: 0o755 });
   }
+  const nodejs = path.join(shim, 'nodejs');
+  fs.symlinkSync(process.execPath, nodejs);
   const env = { ...process.env, PATH: `${shim}:${process.env.PATH}`, HOME: dir, s: 'faq', x: 'faq' };
   // The probe shell has no_new_privs, every shim resolves first, and sudo runs as the same user.
   assert.match(spawnProbe('grep NoNewPrivs /proc/self/status', { env, encoding: 'utf8' }).stdout, /^NoNewPrivs:\s+1$/m);
   const r = spawnProbe(`for c in ${SHIMMED.join(' ')}; do command -v "$c"; done`, { env, encoding: 'utf8' });
   assert.deepEqual(r.stdout.trim().split('\n'), SHIMMED.map((c) => path.join(shim, c)));
+  assert.equal(spawnProbe('command -v nodejs', { env, encoding: 'utf8' }).stdout.trim(), nodejs);
   assert.equal(spawnProbe('sudo -n -E id -u', { env, encoding: 'utf8' }).stdout.trim(), String(process.getuid()));
   return env;
 }
